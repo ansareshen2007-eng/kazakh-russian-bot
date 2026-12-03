@@ -1,0 +1,1 @@
+"""Щит — Telegram-бот QALQAN."""
