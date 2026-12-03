@@ -1,0 +1,13 @@
+# секреты
+.env
+# виртуальное окружение
+.venv/
+venv/
+# база и сгенерированные отчёты
+data/
+reports/
+*.db
+# мусор Python
+__pycache__/
+*.pyc
+.pytest_cache/
