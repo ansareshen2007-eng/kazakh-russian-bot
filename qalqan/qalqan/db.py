@@ -180,6 +180,41 @@ class Database:
                 result.append(item)
             return result
 
+    def all_signals(self) -> list[dict]:
+        """Все сигналы для панели Меча (старые сначала) вместе с контактами.
+
+        user_hash сюда НЕ попадает: панели не нужно знать, кто из студентов прислал объявление.
+        """
+        with self._connect() as conn:
+            rows = conn.execute(
+                """SELECT id, created_at, source, channel, text, risk, score, category, language, mixed,
+                          engine, signs, explanation
+                   FROM signals ORDER BY id"""
+            ).fetchall()
+            links = conn.execute(
+                """SELECT l.signal_id, c.id, c.kind, c.value
+                   FROM links l JOIN contacts c ON c.id = l.contact_id
+                   ORDER BY l.signal_id, c.id"""
+            ).fetchall()
+        contacts: dict[int, list[dict]] = {}
+        for signal_id, contact_id, kind, value in links:
+            contacts.setdefault(signal_id, []).append({"id": contact_id, "kind": kind, "value": value})
+        result = []
+        for row in rows:
+            item = dict(row)
+            item["signs"] = json.loads(item["signs"])
+            item["mixed"] = bool(item["mixed"])
+            item["contacts"] = contacts.get(item["id"], [])
+            result.append(item)
+        return result
+
+    def version(self) -> tuple[int, int]:
+        """«Версия» данных: (последний id, число сигналов). Меняется при любом добавлении или удалении,
+        поэтому панель перечитывает базу, только когда в ней что-то изменилось."""
+        with self._connect() as conn:
+            last_id, total = conn.execute("SELECT COALESCE(MAX(id), 0), COUNT(*) FROM signals").fetchone()
+        return int(last_id), int(total)
+
     def unique_students(self) -> int:
         """Сколько разных студентов проверяли объявления («датчики»). Демо-данные не считаются."""
         with self._connect() as conn:

@@ -45,7 +45,7 @@ def check_python() -> None:
 PACKAGES = [
     ("aiogram", "aiogram"), ("anthropic", "anthropic"), ("pydantic", "pydantic"),
     ("python-dotenv", "dotenv"), ("PyYAML", "yaml"), ("streamlit", "streamlit"),
-    ("pandas", "pandas"), ("networkx", "networkx"), ("pyvis", "pyvis"), ("pytest", "pytest"),
+    ("pandas", "pandas"), ("networkx", "networkx"), ("altair", "altair"), ("pytest", "pytest"),
 ]
 
 

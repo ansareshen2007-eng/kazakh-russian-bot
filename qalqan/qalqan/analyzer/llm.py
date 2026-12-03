@@ -209,9 +209,18 @@ def reset_circuit() -> None:
     _skip_until = 0.0
 
 
-def analyze_llm(text: str, client: anthropic.Anthropic | None = None) -> LLMAnalysis:
+def circuit_open() -> bool:
+    """True — недавно не было связи с ИИ, пока его не дёргаем (общий «предохранитель» для бота и панели)."""
+    return time.monotonic() < _skip_until
+
+
+def trip_circuit() -> None:
     global _skip_until
-    if time.monotonic() < _skip_until:
+    _skip_until = time.monotonic() + SKIP_SECONDS
+
+
+def analyze_llm(text: str, client: anthropic.Anthropic | None = None) -> LLMAnalysis:
+    if circuit_open():
         raise LLMError("ИИ временно пропускается после сбоя связи")
 
     try:
@@ -233,7 +242,7 @@ def analyze_llm(text: str, client: anthropic.Anthropic | None = None) -> LLMAnal
             cache_control={"type": "ephemeral"},  # промт кэшируется — повторные проверки дешевле и быстрее
         )
     except anthropic.APIConnectionError as e:  # нет интернета или таймаут
-        _skip_until = time.monotonic() + SKIP_SECONDS
+        trip_circuit()
         raise LLMError(f"нет связи с ИИ ({type(e).__name__})") from e
     except anthropic.AuthenticationError as e:
         raise LLMError("ключ ИИ неверный (ANTHROPIC_API_KEY)") from e

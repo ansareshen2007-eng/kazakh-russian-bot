@@ -1,0 +1,17 @@
+# Настройки панели Меча (Streamlit). Действуют, когда панель запускается из папки qalqan/
+# (так делает команда python -m qalqan.sword).
+
+[server]
+headless = true            # не спрашивать e-mail при первом запуске; браузер откроет python -m qalqan.sword
+address = "127.0.0.1"      # панель видна только на этом компьютере, не во всей Wi-Fi-сети площадки
+runOnSave = false
+
+[browser]
+gatherUsageStats = false   # не отправлять статистику использования
+
+[client]
+toolbarMode = "minimal"    # без кнопки Deploy и меню разработчика
+
+[theme]
+base = "light"
+primaryColor = "#1757ac"

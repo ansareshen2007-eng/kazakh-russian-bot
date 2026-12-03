@@ -37,3 +37,8 @@ def about_dropper(lang: str) -> str:
 def where_to_go(lang: str) -> list[str]:
     data = load_legal()["where_to_go"]
     return list(data.get(lang) or data["ru"])
+
+
+def report_texts() -> dict:
+    """Тексты для отчёта Меча: правовая справка и оговорка (только по-русски — панель на русском)."""
+    return dict(load_legal()["report"])

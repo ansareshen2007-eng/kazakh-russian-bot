@@ -50,6 +50,7 @@ class Settings:
     bot_token: str
     anthropic_api_key: str
     anthropic_model: str
+    bait_model: str        # модель, которая играет студента-приманку в симуляции Меча
     llm_timeout: float
     hash_salt: str
     db_path: Path
@@ -61,6 +62,7 @@ def load_settings() -> Settings:
         bot_token=_str("BOT_TOKEN"),
         anthropic_api_key=_str("ANTHROPIC_API_KEY"),
         anthropic_model=_str("ANTHROPIC_MODEL", "claude-opus-5-5"),
+        bait_model=_str("BAIT_MODEL") or _str("ANTHROPIC_MODEL", "claude-opus-5-5"),
         llm_timeout=_float("LLM_TIMEOUT", 15.0),
         hash_salt=_str("HASH_SALT"),
         db_path=_path("DB_PATH", "data/qalqan.db"),
