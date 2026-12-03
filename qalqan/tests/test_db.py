@@ -4,7 +4,7 @@ from qalqan.analyzer import analyze
 from qalqan.db import Database, PrivacyError, hash_text, hash_user_id
 
 SALT = "x" * 32
-AD = "Сдай карту в аренду, 50 000 тг в день. Пиши @demo_rabota_kz_1, +7 700 000 00 12"
+AD = "Сдай карту в аренду, 50 000 тг в день. Пиши @demo_rabota_kz_1, +7 000 000 02 12"
 
 
 @pytest.fixture
@@ -37,7 +37,7 @@ def test_save_and_read_signal(db):
     assert row["id"] == sid and row["text"] == AD
     assert (row["risk"], row["category"], row["engine"], row["source"]) == ("high", "drop_recruitment", "rules", "shield")
     assert row["signs"] == result.signs and row["mixed"] is False
-    assert [c["value"] for c in row["contacts"]] == ["@demo_rabota_kz_1", "+77000000012"]
+    assert [c["value"] for c in row["contacts"]] == ["@demo_rabota_kz_1", "+70000000212"]
 
 
 def test_contacts_are_shared_between_signals(db):

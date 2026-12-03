@@ -90,3 +90,30 @@ def test_promocode_is_not_sms_code():
 def test_pure_kazakh_is_not_mixed(case_id, text, category, risk, lang):
     if lang == "kk":
         assert language_profile(text) == ("kk", False)
+
+
+# Фразы, которые правила научились ловить на этапе 3 (демо-датасет показал пропуски)
+NEW_PHRASES = [
+    ("Жастарға жеңіл ақша: картаңа түскен ақшаны басқа шотқа аударасың, пайызы 5%.", "drop_recruitment", "high"),
+    ("Принимаешь переводы на свою карту и перекидываешь на другие карты, 5% твои.", "drop_recruitment", "high"),
+    ("Я оформил карту на себя, отдал куратору и получил 40 000 тг.", "drop_recruitment", "high"),
+    ("Оформляешь карты на свои данные и передаёшь нам, за каждую 30 000 тг.", "drop_recruitment", "high"),
+    ("Өз атыңа карта ашып, бізге бер — бірден 50 000 теңге.", "drop_recruitment", "high"),
+    ("Студентам — государственная выплата 50 000 тг. Продиктуйте код из SMS оператору.", "phishing", "high"),
+]
+
+
+@pytest.mark.parametrize("text,category,risk", NEW_PHRASES)
+def test_new_phrases(text, category, risk):
+    r = analyze_rules(text)
+    assert (r.category, r.risk) == (category, risk), f"score {r.score}, признаки: {r.signs}"
+
+
+@pytest.mark.parametrize("text", [
+    "Курьер на своём велосипеде, выплаты на карту раз в неделю.",
+    "Банк выдаст зарплатную карту, оформление официальное, документы передаём в бухгалтерию.",
+    "Жалақы картаға аударылады, ресми рәсімдеу, бізге түйіндеме жіберіңіз.",
+    "Оплата переводом на карту после каждой смены.",
+])
+def test_new_phrases_do_not_scare_honest_ads(text):
+    assert analyze_rules(text).risk == "low", analyze_rules(text).signs

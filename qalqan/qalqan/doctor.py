@@ -66,7 +66,7 @@ def check_packages() -> None:
 
 def check_env():
     print("\n3) Файл .env")
-    from qalqan.config import ENV_FILE, settings
+    from qalqan.config import ENV_FILE, MIN_SALT_LENGTH, ensure_salt, settings
 
     if not ENV_FILE.exists():
         report(FAIL, f".env не найден ({ENV_FILE}). Скопируй .env.example в .env и заполни")
@@ -88,10 +88,12 @@ def check_env():
         report(WARN, "ANTHROPIC_API_KEY пустой — ИИ выключен, будет работать запасной анализатор")
     report(OK, f"модель: {settings.anthropic_model}, таймаут ИИ: {settings.llm_timeout:g} с")
 
-    if len(settings.hash_salt) >= 16:
-        report(OK, "HASH_SALT задан")
+    salt = ensure_salt()  # пустую соль создаём сами и записываем в .env
+    if len(salt) >= MIN_SALT_LENGTH:
+        report(OK, "HASH_SALT задан" if settings.hash_salt else "HASH_SALT создан автоматически и записан в .env")
     else:
-        report(FAIL, "HASH_SALT пустой или короче 16 символов — сгенерируй командой из .env.example")
+        report(FAIL, f"HASH_SALT короче {MIN_SALT_LENGTH} символов — сотри всё после «HASH_SALT=», "
+                     "и при следующей проверке соль создастся сама")
 
     report(OK, f"база: {settings.db_path}")
     report(OK if not settings.demo_mode else WARN,

@@ -21,10 +21,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Iterator
 
-from qalqan.config import settings
+from qalqan.config import MIN_SALT_LENGTH, settings
 from qalqan.schema import Analysis, Contact
-
-MIN_SALT_LENGTH = 16
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS signals (
@@ -70,7 +68,7 @@ def hash_user_id(user_id: int, salt: str) -> str:
     if len(salt) < MIN_SALT_LENGTH:
         raise PrivacyError(
             f"HASH_SALT в .env пустой или короче {MIN_SALT_LENGTH} символов. "
-            "Сгенерируй: python -c \"import secrets; print(secrets.token_hex(32))\""
+            "Сотри всё после «HASH_SALT=» и запусти ещё раз — соль создастся сама."
         )
     return hashlib.sha256(f"{salt}:{user_id}".encode("utf-8")).hexdigest()
 

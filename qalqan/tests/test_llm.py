@@ -9,7 +9,7 @@ import pytest
 from qalqan.analyzer import analyze, llm
 from qalqan.config import settings
 
-DROP_TEXT = "Сдай карту в аренду, 50 000 тг в день. Пиши @demo_rabota_kz_1, +7 700 000 00 12"
+DROP_TEXT = "Сдай карту в аренду, 50 000 тг в день. Пиши @demo_rabota_kz_1, +7 000 000 02 12"
 
 GOOD_ANSWER = {
     "risk": "high", "score": 93, "language": "ru", "category": "drop_recruitment",
@@ -54,7 +54,7 @@ def test_llm_success_and_request_shape():
 
     assert r.engine == "llm" and r.note is None
     assert r.risk == "high" and r.category == "drop_recruitment" and r.legal_note_key == "drop_232_1"
-    assert [c.value for c in r.contacts] == ["@demo_rabota_kz_1", "+77000000012"]  # контакты достаёт код, не ИИ
+    assert [c.value for c in r.contacts] == ["@demo_rabota_kz_1", "+70000000212"]  # контакты достаёт код, не ИИ
 
     req = api.requests[0]
     body = json.loads(req.content)

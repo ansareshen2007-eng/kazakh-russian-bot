@@ -23,7 +23,7 @@ from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMar
 
 from qalqan.analyzer import analyze, extract_contacts
 from qalqan.bot import texts
-from qalqan.config import settings
+from qalqan.config import ensure_salt, settings
 from qalqan.db import Database, PrivacyError, hash_user_id
 from qalqan.schema import Analysis
 
@@ -200,7 +200,7 @@ async def amain() -> int:
         print("❌ BOT_TOKEN пустой. Получи токен у @BotFather и впиши в .env (см. README).")
         return 1
     try:
-        shield = Shield(Database(), settings.hash_salt)
+        shield = Shield(Database(), ensure_salt())  # пустая соль создастся сама и запишется в .env
     except PrivacyError as e:
         print(f"❌ {e}")
         return 1

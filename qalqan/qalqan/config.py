@@ -7,14 +7,17 @@
 from __future__ import annotations
 
 import os
+import re
+import secrets
 from dataclasses import dataclass
 from pathlib import Path
 
-from dotenv import load_dotenv
+from dotenv import dotenv_values, load_dotenv
 
 PACKAGE_DIR = Path(__file__).resolve().parent   # .../qalqan/qalqan
 PROJECT_ROOT = PACKAGE_DIR.parent               # .../qalqan  (здесь лежит .env)
 ENV_FILE = PROJECT_ROOT / ".env"
+MIN_SALT_LENGTH = 16
 
 load_dotenv(ENV_FILE)
 
@@ -66,3 +69,45 @@ def load_settings() -> Settings:
 
 
 settings = load_settings()
+
+
+# Строка «HASH_SALT=...» в .env (в том числе «HASH_SALT=», «HASH_SALT = ""», «export HASH_SALT=»)
+_SALT_LINE = re.compile(rb"(?m)^[ \t]*(?:export[ \t]+)?HASH_SALT[ \t]*=.*?(\r?)$")
+
+
+def ensure_salt(env_file: Path | None = None) -> str:
+    """Вернуть соль для хэширования студентов. Если в .env она пустая — создать и записать туда.
+
+    Соль — длинная случайная строка, которую знает только этот компьютер. Хэш = SHA-256(соль + Telegram ID):
+    без соли ID можно было бы подобрать перебором (это просто число), с солью — нельзя.
+    Создаётся один раз; потом её нельзя менять: у тех же студентов получатся другие хэши.
+    Если файла .env нет — возвращает пустую строку (бот тогда откажется запускаться).
+    """
+    salt = _str("HASH_SALT")
+    if salt:
+        return salt
+    path = Path(env_file or ENV_FILE)
+    if not path.exists():
+        return ""
+
+    from_file = (dotenv_values(path).get("HASH_SALT") or "").strip()
+    if from_file:  # в файле соль есть, просто переменная окружения перекрыла её пустой
+        os.environ["HASH_SALT"] = from_file
+        return from_file
+
+    salt = secrets.token_hex(32)  # 64 случайных символа 0-9a-f
+    new_line = b"HASH_SALT=" + salt.encode("ascii")
+    raw = path.read_bytes()  # работаем с байтами: кодировка, BOM и переводы строк Windows не пострадают
+    if _SALT_LINE.search(raw):
+        raw = _SALT_LINE.sub(lambda m: new_line + m.group(1), raw)
+    else:
+        newline = b"\r\n" if b"\r\n" in raw else b"\n"
+        if raw and not raw.endswith(b"\n"):
+            raw += newline
+        raw += new_line + newline
+    try:
+        path.write_bytes(raw)
+    except OSError:
+        return ""  # не смогли записать (файл только для чтения) — бот попросит вписать соль вручную
+    os.environ["HASH_SALT"] = salt
+    return salt
