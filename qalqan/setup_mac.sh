@@ -108,6 +108,14 @@ ask_secret() {  # $1 — имя в .env, $2 — подсказка, $3 — ес�
     die "Не получилось записать $name. Запусти команду ещё раз."
 }
 
+need_git() {
+    # На Mac /usr/bin/git есть всегда, но без «инструментов командной строки» это заглушка, и `command -v git`
+    # её не отличит. Поэтому проверяем, что git правда запускается
+    git --version >/dev/null 2>&1 && return 0
+    xcode-select --install >/dev/null 2>&1 || true
+    die "Нет git. macOS сейчас предложит поставить «инструменты командной строки» — нажми «Установить», дождись конца и запусти эту команду ещё раз."
+}
+
 settings_ok() {  # $1 — выражение на Python про settings
     "$VPY" -c "import sys; from qalqan.config import settings, BOT_TOKEN_RE; sys.exit(0 if ($1) else 1)" >/dev/null 2>&1
 }
@@ -119,10 +127,7 @@ main() {
     [ "$(uname -s)" = "Darwin" ] || die "Этот скрипт — для Mac. Для Windows смотри README, раздел «Установка»."
 
     say "1/5 Код проекта"
-    if ! command -v git >/dev/null 2>&1; then
-        xcode-select --install >/dev/null 2>&1 || true
-        die "Нет git. macOS сейчас предложит поставить «инструменты командной строки» — нажми «Установить», дождись конца и запусти эту команду ещё раз."
-    fi
+    need_git
     local self="${BASH_SOURCE[0]:-}"  # при запуске через bash -c "$(curl …)" файла нет — тогда ~/qalqan-demo
     if [ -f "$self" ] && [ "$(basename "$self")" = "setup_mac.sh" ] && [ -f "$(dirname "$self")/requirements.txt" ]; then
         DIR="$(cd "$(dirname "$self")" && pwd)"

@@ -58,6 +58,21 @@ bot_state() {  # печатает «online имя_бота» / «lost …» / «
     "$VPY" -c 'from qalqan import heartbeat as h; s = h.status(); print(s.state, s.username)' 2>/dev/null || echo off
 }
 
+finish() {  # итог одной строкой. $1 — режим, $2 — состояние бота, $3 — сколько было проблем
+    # «Готово к показу» — только когда это правда: за 15 минут до выхода читают последнюю строку
+    if [ "$3" = 0 ]; then
+        say "Готово к показу 🛡️"
+        return 0
+    fi
+    say "Запущено, но не всё в порядке ⚠️  Прочитай строки с ❌ и ⚠️ выше."
+    if [ "$2" != "online" ]; then
+        echo "  • Бот не на связи. Проверь интернет (лучше — раздача с телефона) и запусти эту команду ещё раз."
+        if [ "$1" = "--stage" ]; then
+            echo "  • Не выходит, а выступать пора — показывай через План Б: кнопки «📨 №1…» в панели (SCRIPT.md, раздел 4)."
+        fi
+    fi
+}
+
 main() {
     set -Eeuo pipefail
     trap 'printf "\n❌ Что-то пошло не так (строка %s). Пришли в чат последние строки отсюда.\n" "$LINENO" >&2' ERR
@@ -67,7 +82,7 @@ main() {
     [ -x "$VPY" ] || die "Сначала установка: bash $DIR/setup_mac.sh"
     cd "$DIR"
 
-    local mode="${1:-}"
+    local mode="${1:-}" problems=0
     case "$mode" in
         "") ;;
         --stage)
@@ -90,7 +105,10 @@ main() {
     if [ "$mode" = "--stage" ]; then
         "$VPY" -m qalqan.demo.load --wipe-all >/dev/null
         ok "база чистая: только вымышленный демо-датасет, сигналы с репетиции удалены"
-        "$VPY" -m qalqan.doctor --online || warn "doctor нашёл проблемы — смотри пункты с ❌ выше"
+        if ! "$VPY" -m qalqan.doctor --online; then
+            warn "doctor нашёл проблемы — смотри пункты с ❌ выше"
+            problems=$((problems + 1))
+        fi
     fi
 
     open_window bot "QALQAN · Щит (бот)" "python -m qalqan.bot"
@@ -111,9 +129,11 @@ main() {
             ok "открыл чат с ботом в Telegram"
         else
             warn "Telegram для Mac не найден — поставь его из App Store и открой чат с @$user"
+            problems=$((problems + 1))
         fi
     else
         warn "бот не вышел на связь за $WAIT_BOT сек — посмотри окно «QALQAN · Щит»: там написана причина"
+        problems=$((problems + 1))
     fi
 
     echo "  Жду панель…"
@@ -126,7 +146,7 @@ main() {
     open "$PANEL_URL"
     ok "панель открыта: $PANEL_URL"
 
-    say "Готово к показу 🛡️"
+    finish "$mode" "$state" "$problems"
     if [ "$mode" = "--stage" ]; then
         if command -v caffeinate >/dev/null 2>&1; then
             nohup caffeinate -di -t "$AWAKE" >/dev/null 2>&1 &

@@ -64,6 +64,41 @@ def test_open_window_writes_a_command_file_that_runs(tmp_path):
     assert (project / "ran.txt").read_text().strip() == "on"  # перешёл в папку проекта и включил .venv
 
 
+@pytest.mark.parametrize("args, shown, hidden", [
+    ("--stage online 0", ["Готово к показу"], ["не всё в порядке"]),
+    ("--stage online 1", ["не всё в порядке", "❌"], ["Готово к показу", "Бот не на связи"]),
+    ("--stage off 1", ["не всё в порядке", "Бот не на связи", "План Б"], ["Готово к показу"]),
+    ("'' lost 1", ["не всё в порядке", "Бот не на связи"], ["Готово к показу", "План Б"]),  # без --stage Плана Б нет
+], ids=["всё-хорошо", "doctor-нашёл-ошибку", "сцена-без-бота", "обычный-запуск-без-бота"])
+def test_final_line_says_ready_only_when_it_is(args, shown, hidden):
+    """За 15 минут до выхода читают последнюю строку: «Готово к показу» — только если проблем не было."""
+    result = run(f"QALQAN_SOURCE_ONLY=1 source ./start_mac.sh && finish {args}")
+    assert result.returncode == 0, result.stderr
+    for text in shown:
+        assert text in result.stdout, text
+    for text in hidden:
+        assert text not in result.stdout, text
+
+
+@pytest.mark.parametrize("git_works", [True, False], ids=["git-есть", "только-заглушка"])
+def test_git_stub_without_command_line_tools_gets_a_clear_message(tmp_path, git_works):
+    """На Mac /usr/bin/git есть всегда, но без «инструментов командной строки» это заглушка, которая падает."""
+    fake_bin = tmp_path / "bin"
+    fake_bin.mkdir()
+    (fake_bin / "git").write_text(f"#!/bin/bash\nexit {0 if git_works else 1}\n")
+    (fake_bin / "xcode-select").write_text('#!/bin/bash\necho "$@" >> "$XCODE_LOG"\n')  # настоящий открыл бы окно
+    for f in fake_bin.iterdir():
+        f.chmod(0o755)
+    log = tmp_path / "xcode.log"
+    result = run("QALQAN_SOURCE_ONLY=1 source ./setup_mac.sh && need_git && echo GIT_OK",
+                 env={"PATH": f"{fake_bin}:{os.environ['PATH']}", "XCODE_LOG": str(log)})
+    if git_works:
+        assert result.returncode == 0 and "GIT_OK" in result.stdout and not log.exists()
+    else:
+        assert result.returncode == 1 and "Нет git" in result.stderr and "инструменты командной строки" in result.stderr
+        assert log.read_text().split() == ["--install"]  # macOS сам предложит их поставить
+
+
 def test_one_line_install_command_points_to_this_branch():
     text = (ROOT / "setup_mac.sh").read_text(encoding="utf-8")
     branch = text.split('BRANCH="')[1].split('"')[0]
