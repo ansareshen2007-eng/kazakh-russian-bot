@@ -3,7 +3,7 @@ import pytest
 
 from qalqan.analyzer.rules import analyze_rules, detect_language
 from qalqan.schema import risk_from_score
-from tests.cases import CASES
+from qalqan.analyzer.samples import CASES
 
 
 @pytest.mark.parametrize("case_id,text,category,risk,lang", CASES, ids=[c[0] for c in CASES])
@@ -40,7 +40,7 @@ def test_language_detection():
     assert detect_language("") == "ru"
 
 
-from tests.cases import FALSE_ALARM_CASES  # noqa: E402
+from qalqan.analyzer.samples import FALSE_ALARM_CASES  # noqa: E402
 
 
 @pytest.mark.parametrize("text,lang", FALSE_ALARM_CASES)
@@ -54,3 +54,39 @@ def test_no_false_alarm(text, lang):
 def test_only_card_phrase():
     r = analyze_rules("Нужна только твоя карта Kaspi, остальное сделаем сами")
     assert r.category == "drop_recruitment" and r.risk == "high"
+
+
+# ---------- смешанный язык (шала-казахский) ----------
+from qalqan.analyzer.rules import language_profile  # noqa: E402
+from qalqan.analyzer.samples import MIXED_CASES  # noqa: E402
+
+
+@pytest.mark.parametrize("case_id,text,category,risk,lang,mixed", MIXED_CASES, ids=[c[0] for c in MIXED_CASES])
+def test_mixed_language(case_id, text, category, risk, lang, mixed):
+    r = analyze_rules(text)
+    assert r.category == category, f"{case_id}: категория {r.category}, признаки: {r.signs}"
+    assert r.risk == risk, f"{case_id}: риск {r.risk} (score {r.score}), признаки: {r.signs}"
+    assert language_profile(text) == (lang, mixed)
+
+
+@pytest.mark.parametrize("case_id,text,category,risk,lang", CASES, ids=[c[0] for c in CASES])
+def test_pure_russian_is_not_mixed(case_id, text, category, risk, lang):
+    if lang == "ru":
+        assert language_profile(text) == ("ru", False)
+
+
+def test_kazakh_without_kazakh_letters_same_result():
+    with_letters = analyze_rules("Картаңды жалға бер, күніне 20 000 теңге, ешкімге айтпа")
+    without = analyze_rules("Картанды жалга бер, кунине 20 000 тенге, ешкимге айтпа")
+    assert (with_letters.category, with_letters.risk) == (without.category, without.risk) == ("drop_recruitment", "high")
+    assert with_letters.language == without.language == "kk"
+
+
+def test_promocode_is_not_sms_code():
+    assert analyze_rules("Скидка 10%, промокод отправим в чате магазина").risk == "low"
+
+
+@pytest.mark.parametrize("case_id,text,category,risk,lang", CASES, ids=[c[0] for c in CASES])
+def test_pure_kazakh_is_not_mixed(case_id, text, category, risk, lang):
+    if lang == "kk":
+        assert language_profile(text) == ("kk", False)

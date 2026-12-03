@@ -142,3 +142,15 @@ def test_missing_key_reason_is_clear():
 def test_wrong_key_reason_is_clear():
     r = analyze(DROP_TEXT, client=FakeAPI(status=401).client())
     assert r.engine == "rules" and "ключ ИИ неверный" in r.note
+
+
+def test_prompt_explains_mixed_language():
+    assert "Смешанный язык" in llm.SYSTEM_PROMPT
+    mixed_examples = [t for t, _ in llm.FEW_SHOT if "картаң" in t and "никому" in t]
+    assert mixed_examples, "нужен хотя бы один смешанный пример"
+
+
+def test_mixed_flag_is_set_by_code():
+    r = analyze("Брат, картаң бар ма? Жалға беріп тұршы, никому не айтпа", use_llm=False)
+    assert r.mixed_language is True
+    assert analyze("Сдай карту в аренду", use_llm=False).mixed_language is False

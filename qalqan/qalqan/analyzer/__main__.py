@@ -41,6 +41,8 @@ def main() -> int:
     print(f"\n{emoji} {kk if result.language == 'kk' else ru} — {result.score}/100   [{result.category}]")
     engine = "ИИ (Claude)" if result.engine == "llm" else "правила"
     print(f"Движок: {engine}" + (f" — {result.note}" if result.note else ""))
+    lang = {"kk": "казахский", "ru": "русский"}[result.language]
+    print(f"Язык ответа: {lang}" + ("  (сообщение на смешанном казахско-русском)" if result.mixed_language else ""))
     if result.signs:
         print("\nПризнаки:")
         for s in result.signs:

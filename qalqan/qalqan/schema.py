@@ -42,6 +42,7 @@ class Analysis(LLMAnalysis):
 
     contacts: list[Contact] = Field(default_factory=list)
     engine: Engine = "rules"
+    mixed_language: bool = False  # казахский и русский вперемешку (определяет код, не ИИ)
     note: str | None = None  # почему сработал запасной анализатор (для логов и отладки)
 
 
