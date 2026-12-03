@@ -96,6 +96,7 @@ class Cluster:
     contact_ids: tuple[int, ...]
     category: str                  # главная схема: drop_recruitment / phishing / fake_job / other
     color: str
+    formed_at: int = 0             # id объявления, с которым группа стала сетью
 
     @property
     def caption(self) -> str:
@@ -197,11 +198,11 @@ def build_snapshot(signals: list[dict]) -> Snapshot:
         signal_ids = sorted(n[1] for n in component if n[0] == "s")
         contact_ids = sorted(n[1] for n in component if n[0] == "c")
         if _is_network([by_id[i] for i in signal_ids]):
-            groups.append((signal_ids, contact_ids))
-    groups.sort(key=lambda grp: (_formed_at(grp[0], by_id), grp[0][0]))  # раньше стала сетью — меньше номер
+            groups.append((_formed_at(signal_ids, by_id), signal_ids, contact_ids))
+    groups.sort(key=lambda grp: (grp[0], grp[1][0]))  # раньше стала сетью — меньше номер
 
     clusters, cluster_of = [], {}
-    for number, (signal_ids, contact_ids) in enumerate(groups, start=1):
+    for number, (formed_at, signal_ids, contact_ids) in enumerate(groups, start=1):
         cluster = Cluster(
             number=number,
             key=cluster_key([contacts[i] for i in contact_ids]),
@@ -209,6 +210,7 @@ def build_snapshot(signals: list[dict]) -> Snapshot:
             contact_ids=tuple(contact_ids),
             category=_main_category([by_id[i] for i in signal_ids]),
             color=PALETTE[number - 1] if number <= len(PALETTE) else OTHER_COLOR,
+            formed_at=formed_at,
         )
         clusters.append(cluster)
         cluster_of.update({i: number for i in signal_ids})
@@ -629,10 +631,19 @@ def graph_chart(snapshot: Snapshot, *, highlight: frozenset[int] | set[int] = fr
             align="left", baseline="middle", fontSize=12, color=INK_2,
         ).encode(x=X, y=Y, text="text:N"))
     new_nodes = nodes[nodes["new"]] if "new" in nodes else nodes.iloc[0:0]
-    if len(new_nodes):  # свежие сигналы — с кольцом вокруг (пригодится на этапе 5)
-        layers.append(alt.Chart(new_nodes, name="new_ring").mark_point(
-            filled=False, strokeWidth=2.5, size=520, shape="circle",
-        ).encode(x=X, y=Y, color=alt.Color("color:N", scale=None)))
+    if len(new_nodes):  # свежие сигналы из бота — с кольцом и подписью «новое», чтобы было видно из зала
+        layers += [
+            alt.Chart(new_nodes, name="new_ring").mark_point(
+                filled=False, strokeWidth=3, size=650, shape="circle",
+            ).encode(x=X, y=Y, color=alt.Color("color:N", scale=None), opacity=emphasis(1.0, 0.3)),
+            alt.Chart(new_nodes, name="new_halo").mark_text(
+                text="новое", align="left", baseline="middle", dx=15, fontSize=12, fontWeight=700,
+                fill="#ffffff", stroke="#ffffff", strokeWidth=4, strokeJoin="round",
+            ).encode(x=X, y=Y, opacity=emphasis(0.9, 0.3)),
+            alt.Chart(new_nodes, name="new_text").mark_text(
+                text="новое", align="left", baseline="middle", dx=15, fontSize=12, fontWeight=700, color=INK,
+            ).encode(x=X, y=Y, opacity=emphasis(1.0, 0.3)),
+        ]
 
     chart = alt.layer(*layers).properties(height=height).configure_view(stroke=None)
     return chart, height

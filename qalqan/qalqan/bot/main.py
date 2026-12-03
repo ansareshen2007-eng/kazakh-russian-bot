@@ -21,6 +21,7 @@ from aiogram.exceptions import TelegramAPIError, TelegramUnauthorizedError
 from aiogram.filters import Command, CommandStart
 from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message
 
+from qalqan import heartbeat
 from qalqan.analyzer import analyze, extract_contacts
 from qalqan.bot import texts
 from qalqan.config import ensure_salt, settings
@@ -193,6 +194,26 @@ def build_dispatcher(shield: Shield) -> Dispatcher:
 
 
 # ---------------------------------------------------------------------------
+# «Пульс» для панели Меча
+# ---------------------------------------------------------------------------
+async def beat_once(bot: Bot, username: str, ai: bool) -> bool:
+    """Проверить связь с Telegram и отметиться. False — связи нет (панель покажет «бот не на связи»)."""
+    try:
+        await asyncio.wait_for(bot.get_me(), timeout=8)
+        await asyncio.to_thread(heartbeat.beat, username, ai)
+        return True
+    except Exception as e:  # noqa: BLE001 — нет интернета или Telegram недоступен: просто не отмечаемся
+        log.warning("нет связи с Telegram (%s)", e.__class__.__name__)
+        return False
+
+
+async def _heartbeat(bot: Bot, username: str, ai: bool) -> None:
+    while True:
+        await asyncio.sleep(heartbeat.BEAT_SECONDS)
+        await beat_once(bot, username, ai)
+
+
+# ---------------------------------------------------------------------------
 # Запуск
 # ---------------------------------------------------------------------------
 async def amain() -> int:
@@ -222,9 +243,14 @@ async def amain() -> int:
     print(f"   ИИ: {ai}\n   База: {shield.db.path}\n   Остановить: Ctrl+C\n")
 
     await bot.delete_webhook(drop_pending_updates=True)  # не отвечать на сообщения, пришедшие, пока бот спал
+    ai_on = bool(settings.anthropic_api_key)
+    heartbeat.beat(me.username, ai_on)  # панель Меча сразу видит «🤖 бот на связи»
+    pulse = asyncio.create_task(_heartbeat(bot, me.username, ai_on))
     try:
         await build_dispatcher(shield).start_polling(bot)
     finally:
+        pulse.cancel()
+        heartbeat.clear()  # бот остановлен — панель покажет «бот не запущен»
         await bot.session.close()
     return 0
 

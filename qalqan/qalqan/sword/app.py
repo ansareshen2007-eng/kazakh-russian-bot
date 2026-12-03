@@ -8,6 +8,7 @@
 """
 from __future__ import annotations
 
+import sqlite3
 import sys
 import time
 import webbrowser
@@ -22,11 +23,12 @@ if _ROOT not in sys.path:
 import pandas as pd  # noqa: E402
 import streamlit as st  # noqa: E402
 
+from qalqan import heartbeat  # noqa: E402
 from qalqan.analyzer import llm  # noqa: E402
 from qalqan.config import settings  # noqa: E402
 from qalqan.db import Database  # noqa: E402
 from qalqan.demo import load as demo_load  # noqa: E402
-from qalqan.sword import bait_sim, report  # noqa: E402
+from qalqan.sword import bait_sim, live, report  # noqa: E402
 from qalqan.sword.graph import (ADS_FORMS, CATEGORY_RU, KIND_RU, PICK, RISK_ICON, RISK_RU,  # noqa: E402
                                 SOURCE_RU, Snapshot, build_snapshot, count, fmt_time, graph_chart, local_time,
                                 pretty_contact, top_signs)
@@ -46,6 +48,7 @@ CSS = """
 AVATAR = {"recruiter": "🕴️", "bait": "🎓"}
 SCRIPT_PAUSE = 0.6  # секунд между репликами заготовленного диалога — чтобы он «печатался», как живой
 NONE_LABEL = "Все сети — кликни по сети на графе или выбери здесь"
+SIGNAL_FORMS = ("сигнал", "сигнала", "сигналов")
 PAGES: dict[str, st.Page] = {}
 
 
@@ -61,6 +64,35 @@ def _snapshot(db_path: str, version: tuple[int, int]) -> Snapshot:
 def load() -> tuple[Database, Snapshot]:
     db = Database()
     return db, _snapshot(str(db.path), db.version())
+
+
+def _load_live() -> tuple[Database, Snapshot]:
+    """Для автообновления: если база на миг недоступна — показываем последние данные, а не ошибку."""
+    try:
+        data = load()
+    except sqlite3.Error:
+        data = st.session_state.get("last_good")
+        if data is None:
+            raise
+        st.caption("⚠️ База на секунду недоступна — показываю последние данные.")
+        return data
+    st.session_state["last_good"] = data
+    return data
+
+
+def _live_tick(snap: Snapshot) -> list[live.Arrival]:
+    """Что пришло из бота с прошлой проверки: всплывающие уведомления и строка «обновляется само»."""
+    newest = live.last_id(snap)
+    seen = st.session_state.get("seen_id")
+    new = [] if seen is None or seen > newest else live.arrivals(snap, seen)  # seen > newest — базу пересоздали
+    st.session_state["seen_id"] = newest
+    for arrival in new[-live.MAX_TOASTS:]:
+        st.toast(arrival.message, icon=RISK_ICON[arrival.signal["risk"]], duration="long")
+    if len(new) > live.MAX_TOASTS:
+        st.toast(f"И ещё {count(len(new) - live.MAX_TOASTS, SIGNAL_FORMS)} из бота.", icon="🆕")
+    st.caption(f"🟢 Обновляется само каждые {live.REFRESH_SECONDS} сек · проверено в {datetime.now():%H:%M:%S} · "
+               + heartbeat.status().label)
+    return new
 
 
 def _md(text: str) -> str:
@@ -166,12 +198,21 @@ def _matches(s: dict, query: str) -> bool:
 
 
 def page_signals() -> None:
-    db, snap = load()
+    _, snap = _load_live()
     _brand(snap)
     st.subheader("📥 Сигналы")
+    _signals_live()
+
+
+@st.fragment(run_every=live.REFRESH_SECONDS)
+def _signals_live() -> None:
+    """Всё, что ниже заголовка, перечитывается из базы каждые 3 секунды."""
+    db, snap = _load_live()
+    _live_tick(snap)
     if not snap.signals:
         _empty_state(db)
         return
+    fresh = live.fresh_ids(snap)
 
     f1, f2, f3, f4 = st.columns([3.1, 2.9, 1.8, 2.6])  # по ширине содержимого — чтобы ничего не обрезалось
     risks = f1.pills("Риск", ["high", "medium", "low"], selection_mode="multi", default=["high", "medium", "low"],
@@ -210,6 +251,7 @@ def page_signals() -> None:
 
     table = pd.DataFrame([{
         "Когда": local_time(s["created_at"]).replace(tzinfo=None),
+        "Источник": ("🆕 " if s["id"] in fresh else "") + SOURCE_RU.get(s["source"], s["source"]),
         "Риск": f"{RISK_ICON[s['risk']]} {RISK_RU[s['risk']]}",
         "Балл": s["score"],
         "Сеть": f"№{snap.cluster_of[s['id']]}" if snap.cluster_of.get(s["id"]) else "",
@@ -217,13 +259,15 @@ def page_signals() -> None:
         "Текст": " ".join(s["text"].split()),
         "Контакты": _contacts_line(s["contacts"]),
         "Где": s["channel"] or "переслано в бот",
-        "Источник": SOURCE_RU.get(s["source"], s["source"]),
         "Анализ": "ИИ" if s["engine"] == "llm" else "правила",
     } for s in rows])
     event = st.dataframe(
-        table, hide_index=True, on_select="rerun", selection_mode="single-row", key="signals_table", height=420,
+        # ключ меняется с приходом сигнала: выбор строки сбрасывается, а не «переезжает» на соседнюю
+        table, hide_index=True, on_select="rerun", selection_mode="single-row", height=420,
+        key=f"signals_table-{live.last_id(snap)}-{len(snap.signals)}",
         column_config={
             "Когда": WHEN,
+            "Источник": st.column_config.TextColumn(width=118),
             "Балл": st.column_config.ProgressColumn(min_value=0, max_value=100, format="%d", width="small"),
             "Сеть": st.column_config.TextColumn(width="small"),
             "Текст": st.column_config.TextColumn(width="large"),
@@ -236,10 +280,7 @@ def page_signals() -> None:
 
     with st.expander("⚙️ Данные"):
         st.caption(f"База: {db.path}")
-        c1, c2 = st.columns(2)
-        if c1.button("🔄 Обновить", width="stretch"):
-            st.rerun()
-        if c2.button("📦 Загрузить демо-датасет заново", width="stretch",
+        if st.button("📦 Загрузить демо-датасет заново",
                      help="Даты объявлений станут «свежими». Проверки из бота сохранятся."):
             _load_demo(db)
 
@@ -271,21 +312,44 @@ def _signal_details(snap: Snapshot, s: dict) -> None:
 # Страница 2. Граф связей
 # ---------------------------------------------------------------------------
 def page_graph() -> None:
-    db, snap = load()
+    _, snap = _load_live()
     _brand(snap)
     st.subheader("🕸️ Граф связей")
+    _graph_live()
+
+
+def _chart(snap: Snapshot, selected: int | None, fresh: frozenset[int]):
+    """График строится заново, только когда что-то изменилось (иначе — тот же, без лишней работы)."""
+    key = (live.last_id(snap), len(snap.signals), selected, fresh)
+    cached = st.session_state.get("graph_chart")
+    if cached is None or cached[0] != key:
+        cached = (key, graph_chart(snap, highlight=fresh, selected=selected)[0])
+        st.session_state["graph_chart"] = cached
+    return cached[1]
+
+
+@st.fragment(run_every=live.REFRESH_SECONDS)
+def _graph_live() -> None:
+    """Граф и всё под ним перечитываются из базы каждые 3 секунды."""
+    db, snap = _load_live()
+    new = _live_tick(snap)
     if not snap.signals:
         _empty_state(db)
         return
 
+    target = live.focus(new)
+    if target is not None:  # новый сигнал прилип к сети — сразу показываем именно её
+        st.session_state["cluster_no"] = target
+        _bump_graph()
     selected = st.session_state.get("cluster_no")
     if selected not in (None, 0) and snap.cluster(selected) is None:
         selected = st.session_state["cluster_no"] = None
-    chart, _ = graph_chart(snap, selected=selected)
+    chart = _chart(snap, selected, live.fresh_ids(snap))
     key = f"graph-{st.session_state.get('graph_nonce', 0)}"
     st.altair_chart(chart, key=key, on_select=partial(_on_graph_select, key), selection_mode=PICK, width="stretch")
     st.caption("● объявление · ◆ контакт (ник, телефон, ссылка) · линия — «в объявлении есть этот контакт». "
-               "Серые — объявления, не связанные с другими. **Кликни по сети** — ниже появится список её "
+               "Серые — объявления, не связанные с другими. Кольцо и «новое» — сигнал из бота за последние "
+               f"{int(live.NEW_WINDOW.total_seconds() // 60)} минут. **Кликни по сети** — ниже появится список её "
                "объявлений; двойной клик — сбросить выбор.")
 
     number = cluster_picker(snap, "graph_select", allow_none=True)

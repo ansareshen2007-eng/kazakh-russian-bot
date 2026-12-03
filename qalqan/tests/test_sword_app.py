@@ -1,11 +1,13 @@
 """Панель Меча: каждая страница открывается и работает (Streamlit AppTest, без браузера и интернета)."""
 import dataclasses
 import socket
+import sqlite3
 
 import pytest
 from streamlit.testing.v1 import AppTest
 
 import qalqan.db as qdb
+from qalqan import heartbeat
 from qalqan.config import settings
 from qalqan.db import Database
 from qalqan.demo import load
@@ -20,7 +22,7 @@ DATA = load.load_dataset()
 def env(tmp_path, monkeypatch):
     """Своя база и папки во временной папке; ключа ИИ нет — как на сцене без интернета."""
     fake = dataclasses.replace(settings, db_path=tmp_path / "data" / "q.db", anthropic_api_key="")
-    for module in (qdb, bait_sim, sword_app):
+    for module in (qdb, bait_sim, sword_app, heartbeat):
         monkeypatch.setattr(module, "settings", fake)
     monkeypatch.setattr(report, "REPORTS_DIR", tmp_path / "reports")
     monkeypatch.setattr(sword_app, "SCRIPT_PAUSE", 0)
@@ -143,6 +145,65 @@ def test_report_page_makes_a_file(loaded):
 def test_pages_with_empty_base(env, name):
     at = page(name)
     assert at.info  # подсказка, что делать, а не ошибка
+
+
+# ---------------- живое обновление (этап 5) ----------------
+FORWARD = "Срочно! Карту в аренду, 15 000 тг в день. Пиши @demo_rabota_kz_1"
+
+
+def bot_saves(text: str = FORWARD) -> int:
+    """Как бот: сохранить пересланное объявление (вместо Telegram ID — хэш)."""
+    from qalqan.analyzer import analyze
+
+    return Database().save_signal(text, analyze(text, use_llm=False), user_hash="c" * 64)
+
+
+def test_graph_shows_new_signal_by_itself(loaded):
+    at = page("page_graph")
+    assert not at.toast  # то, что было в базе до открытия, — не новость
+    assert "Обновляется само" in texts(at.caption)
+
+    bot_saves()
+    at.run()  # так панель перечитывает базу каждые 3 секунды
+    assert not at.exception
+    assert "прилип к сети №1 — теперь в ней 17 объявлений" in texts(at.toast)
+    assert "Сеть №1: 17 объявлений, 3 контакта" in texts(at.markdown)  # сеть открылась сама
+    assert at.selectbox[0].value == 1
+
+    at.run()
+    assert not at.toast  # то же уведомление второй раз не всплывает
+
+
+def test_panel_shows_whether_bot_is_online(loaded):
+    at = page("page_graph")
+    assert "бот не запущен" in texts(at.caption)
+    heartbeat.beat("qalqan_shield_bot", ai=False)
+    at.run()
+    assert "🤖 бот на связи · ИИ выключен, отвечают правила" in texts(at.caption)
+
+
+def test_signals_page_marks_new_rows(loaded):
+    at = page("page_signals")
+    bot_saves()
+    at.run()
+    assert not at.exception
+    assert metric(at, "Сигналов") == "81" and metric(at, "Студентов-датчиков") == "1"
+    first = at.dataframe[0].value.iloc[0]
+    assert first["Источник"] == "🆕 Щит (бот)" and first["Сеть"] == "№1"
+    assert "прилип к сети №1" in texts(at.toast)
+
+
+def test_live_page_survives_busy_database(loaded, monkeypatch):
+    at = page("page_graph")
+
+    def busy():
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(sword_app, "load", busy)
+    at.run()
+    assert not at.exception  # вместо красной ошибки — последние данные и пометка
+    assert "База на секунду недоступна" in texts(at.caption)
+    assert "Найденные сети" in texts(at.markdown)
 
 
 # ---------------- запуск одной командой ----------------
