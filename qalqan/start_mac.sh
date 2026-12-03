@@ -40,19 +40,18 @@ stop_all() {  # Ctrl+C боту и панели; кто не остановил�
     rm -f "$DIR/data/bot_heartbeat.json"
 }
 
-open_window() {  # $1 — заголовок окна, $2 — команда
-    osascript - "$1" "$2" "$DIR" >/dev/null <<'OSA'
-on run argv
-    set winTitle to item 1 of argv
-    set cmd to item 2 of argv
-    set projectDir to item 3 of argv
-    tell application "Terminal"
-        activate
-        set t to do script "cd " & quoted form of projectDir & " && source .venv/bin/activate && clear && " & cmd
-        set custom title of t to winTitle
-    end tell
-end run
-OSA
+open_window() {  # $1 — имя файла, $2 — заголовок окна, $3 — команда
+    # Окно Терминала — через .command-файл: macOS открывает такие файлы в Терминале сам,
+    # разрешение «Автоматизация» (как для AppleScript) не нужно и спрашивать нечего
+    local file="$DIR/data/$1.command"
+    mkdir -p "$DIR/data"
+    printf '%s\n' '#!/bin/bash' \
+        "printf '\\033]0;%s\\007' '$2'" \
+        "cd $(printf '%q' "$DIR") && source .venv/bin/activate || exit 1" \
+        "clear" \
+        "$3" > "$file"
+    chmod +x "$file"
+    open -a Terminal "$file" || die "Не открылось окно «$2». Запусти вручную в новом окне Терминала: $file"
 }
 
 bot_state() {  # печатает «online имя_бота» / «lost …» / «off»
@@ -94,8 +93,8 @@ main() {
         "$VPY" -m qalqan.doctor --online || warn "doctor нашёл проблемы — смотри пункты с ❌ выше"
     fi
 
-    open_window "QALQAN · Щит (бот)" "python -m qalqan.bot"
-    open_window "QALQAN · Меч (панель)" "python -m qalqan.sword --no-browser"
+    open_window bot "QALQAN · Щит (бот)" "python -m qalqan.bot"
+    open_window panel "QALQAN · Меч (панель)" "python -m qalqan.sword --no-browser"
     ok "открыл два окна Терминала: бот и панель"
 
     echo "  Жду, пока бот выйдет на связь…"

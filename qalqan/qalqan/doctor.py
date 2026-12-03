@@ -13,6 +13,7 @@ import ssl
 import sys
 import urllib.error
 import urllib.request
+from pathlib import Path
 
 # чтобы эмодзи не ломали вывод в старой консоли Windows
 if hasattr(sys.stdout, "reconfigure"):
@@ -97,6 +98,8 @@ def check_env():
 
     report(OK, f"база: {settings.db_path}")
     check_demo_mode(settings.demo_mode)
+    if settings.demo_mode:
+        check_stage()
     return settings
 
 
@@ -113,6 +116,46 @@ def check_demo_mode(enabled: bool) -> None:
         report(FAIL, f"DEMO_MODE=true, но заготовки не читаются ({type(e).__name__}) — проверь demo/scenario.yaml")
         return
     report(WARN, f"DEMO_MODE=true — режим показа: заготовленные ответы на {n} сценарных сообщения")
+
+
+def check_stage(db=None, bait_dir: Path | None = None) -> None:
+    """Готовность к показу (при DEMO_MODE): сценарные сообщения прилипнут к своим сетям из SCRIPT.md,
+    ИИ-приманка для этих сетей прогнана заранее, в базе нет сигналов с репетиции."""
+    try:
+        from qalqan.analyzer.extract import extract_contacts
+        from qalqan.db import Database
+        from qalqan.demo import scenario
+        from qalqan.sword import bait_sim, live
+        from qalqan.sword.graph import build_snapshot, count
+
+        snap = build_snapshot((db or Database()).all_signals())
+        scenarios = scenario.load_scenarios()
+    except Exception as e:  # noqa: BLE001 — проверка сцены не должна ронять doctor
+        report(WARN, f"сцена: не получилось проверить ({type(e).__name__})")
+        return
+    if not snap.signals:
+        report(WARN, "сцена: база пустая — загрузи демо-датасет: python -m qalqan.demo.load")
+        return
+    for sc in scenarios:
+        if sc.network is None:
+            continue
+        cluster = snap.cluster(sc.network)
+        values = {c.value for c in extract_contacts(sc.text)}
+        if cluster is None or not values & {c["value"] for c in snap.cluster_contacts(cluster)}:
+            report(FAIL, f"сцена: сообщение №{sc.id} не прилипнет к сети №{sc.network} — "
+                         "перезагрузи датасет: python -m qalqan.demo.load --wipe-all")
+            continue
+        sim = bait_sim.load(cluster.key, bait_dir)
+        if sim is None:
+            report(WARN, f"сцена: ИИ-приманка для сети №{sc.network} не прогнана заранее — на сцене пришлось бы "
+                         "ждать около минуты (SCRIPT.md, пункт 1.4)")
+        else:
+            report(OK, f"сцена: сообщение №{sc.id} прилипнет к сети №{sc.network}, ИИ-приманка для неё готова — "
+                       f"{sim.engine_ru}")
+    left = sum(s["source"] in live.LIVE_SOURCES for s in snap.signals)
+    if left:
+        report(WARN, f"сцена: в базе {count(left, ('сигнал', 'сигнала', 'сигналов'))} с репетиции — перед выходом "
+                     "запусти start_mac.sh --stage, он их сотрёт")
 
 
 def _https_context() -> ssl.SSLContext:

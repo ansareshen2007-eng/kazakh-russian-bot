@@ -37,6 +37,33 @@ def test_refuses_to_run_outside_mac(path, tmp_path):
     assert list(tmp_path.iterdir()) == []  # ничего не скачал и не создал
 
 
+def test_open_window_writes_a_command_file_that_runs(tmp_path):
+    """Окна бота и панели — через .command-файлы (без AppleScript и разрешения «Автоматизация»).
+    Терминал подменён: проверяем, что файл открывается в нём и сам делает cd, .venv и команду."""
+    project = tmp_path / "my project"  # пробел в пути не должен ничего сломать
+    (project / ".venv" / "bin").mkdir(parents=True)
+    (project / ".venv" / "bin" / "activate").write_text("export QALQAN_VENV=on\n")
+    fake_bin = tmp_path / "bin"
+    fake_bin.mkdir()
+    (fake_bin / "open").write_text('#!/bin/bash\nprintf "%s\\n" "$@" > "$OPEN_LOG"\n')
+    (fake_bin / "open").chmod(0o755)
+    log = tmp_path / "open.log"
+    script = ('QALQAN_SOURCE_ONLY=1 source ./start_mac.sh && DIR="$PROJECT" && '
+              "open_window bot 'QALQAN · Щит (бот)' 'echo $QALQAN_VENV > ran.txt'")
+    result = run(script, env={"PATH": f"{fake_bin}:{os.environ['PATH']}", "OPEN_LOG": str(log),
+                              "PROJECT": str(project)})
+    assert result.returncode == 0, result.stderr
+    command = project / "data" / "bot.command"
+    assert log.read_text(encoding="utf-8").splitlines() == ["-a", "Terminal", str(command)]
+    assert os.access(command, os.X_OK)
+
+    ran = subprocess.run([BASH, str(command)], cwd=tmp_path, capture_output=True, text=True, timeout=30,
+                         env={**os.environ, "TERM": "dumb"})  # так его запустит Терминал
+    assert ran.returncode == 0, ran.stderr
+    assert "\x1b]0;QALQAN · Щит (бот)\x07" in ran.stdout  # заголовок окна
+    assert (project / "ran.txt").read_text().strip() == "on"  # перешёл в папку проекта и включил .venv
+
+
 def test_one_line_install_command_points_to_this_branch():
     text = (ROOT / "setup_mac.sh").read_text(encoding="utf-8")
     branch = text.split('BRANCH="')[1].split('"')[0]

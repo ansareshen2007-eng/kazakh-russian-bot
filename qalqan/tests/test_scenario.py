@@ -101,6 +101,43 @@ def test_plan_b_signal_is_marked_and_not_a_student(tmp_path):
         scenario.simulate(db, 9)
 
 
+def test_doctor_checks_stage_readiness(tmp_path, monkeypatch, capsys):
+    """doctor при DEMO_MODE: сообщения прилипнут к сетям из SCRIPT.md, приманка готова, хвостов репетиции нет."""
+    from qalqan import doctor
+    from qalqan.sword import bait_sim
+
+    monkeypatch.setattr(doctor, "problems", [])
+    bait_dir = tmp_path / "bait"
+    db = Database(tmp_path / "q.db")
+    doctor.check_stage(db, bait_dir)
+    assert "база пустая" in capsys.readouterr().out
+
+    load.load_into(db, DATA)
+    doctor.check_stage(db, bait_dir)
+    out = capsys.readouterr().out
+    assert "приманка для сети №1 не прогнана" in out and "приманка для сети №3 не прогнана" in out
+
+    snap = build_snapshot(db.all_signals())
+    for n in (1, 3):
+        brief = bait_sim.brief_from_cluster(snap, snap.cluster(n))
+        bait_sim.save(bait_sim.run_simulation(brief, use_llm=False), bait_dir)
+    doctor.check_stage(db, bait_dir)
+    out = capsys.readouterr().out
+    assert "сообщение №1 прилипнет к сети №1, ИИ-приманка для неё готова" in out
+    assert "сообщение №2 прилипнет к сети №3, ИИ-приманка для неё готова" in out
+    assert "репетиции" not in out and not doctor.problems
+
+    db.save_signal(SCENARIOS[0].text, analyze(SCENARIOS[0].text, demo=True), user_hash="a" * 64)  # проба
+    doctor.check_stage(db, bait_dir)
+    assert "в базе 1 сигнал с репетиции" in capsys.readouterr().out
+    assert not doctor.problems  # предупреждение, а не ошибка
+
+    moved = [sc.model_copy(update={"network": 2}) if sc.id == 1 else sc for sc in SCENARIOS]
+    monkeypatch.setattr(scenario, "load_scenarios", lambda: moved)
+    doctor.check_stage(db, bait_dir)
+    assert "сообщение №1 не прилипнет к сети №2" in capsys.readouterr().out and doctor.problems
+
+
 def test_cli_lists_and_copies(monkeypatch, capsys):
     assert scenario.main([]) == 0
     out = capsys.readouterr().out

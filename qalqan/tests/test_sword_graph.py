@@ -121,6 +121,13 @@ def test_layout_is_deterministic(snap):
     assert graph_chart(snap)[0].to_dict() == graph_chart(snap)[0].to_dict()
 
 
+def test_network_titles_keep_the_ad_count_on_the_first_line(snap):
+    """На узком экране обрезается вторая строка подписи сети, а число объявлений видно всегда."""
+    first = layout_graph(snap).captions[0]
+    assert first["text"] == "Сеть №1: 16 объявлений"
+    assert first["sub"] == "3 контакта · вербовка дропперов"
+
+
 def test_nodes_do_not_overlap(snap):
     nodes = [n for n in layout_graph(snap).nodes if n["cluster_no"]]
     for i, a in enumerate(nodes):

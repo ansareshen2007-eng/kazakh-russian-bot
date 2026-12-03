@@ -503,8 +503,12 @@ def layout_graph(snapshot: Snapshot, highlight: frozenset[int] | set[int] = froz
         cx = col * cell_w + cell_w / 2
         cy = row * row_h + CAPTION_H + cell_h / 2 + ANCHOR_DY
         left, top = col * cell_w + 14, row * row_h
-        captions.append({"x": left + 16, "y": top + 16, "dot_x": left + 5, "text": c.caption,
-                         "sub": c.category_ru, "color": c.color, "cluster_no": c.number})
+        # число объявлений — в заголовке (оно растёт на показе), контакты — второй строкой: на узком экране
+        # (половина экрана рядом с Telegram) обрезается вторая строка, а не главное число
+        captions.append({"x": left + 16, "y": top + 16, "dot_x": left + 5,
+                         "text": f"Сеть №{c.number}: {count(len(c.signal_ids), ADS_FORMS)}",
+                         "sub": f"{count(len(c.contact_ids), CONTACTS_FORMS)} · {c.category_ru}",
+                         "color": c.color, "cluster_no": c.number})
         for contact_id, (hx, hy, angle) in lay["contacts"].items():
             contact = snapshot.contacts[contact_id]
             nodes.append(contact_node(contact, cx + hx, cy + hy, c.number, c.color))
