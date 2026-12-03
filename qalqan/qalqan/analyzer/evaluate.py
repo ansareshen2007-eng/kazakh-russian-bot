@@ -48,7 +48,7 @@ def main() -> int:
     fallback_reasons: set[str] = set()
     for i, (case_id, text, category, risk, lang) in enumerate(samples, 1):
         started = time.perf_counter()
-        r = analyze(text, use_llm=not args.rules)
+        r = analyze(text, use_llm=not args.rules, demo=False)
         took = time.perf_counter() - started
         engines[r.engine] += 1
         if r.engine == "llm":

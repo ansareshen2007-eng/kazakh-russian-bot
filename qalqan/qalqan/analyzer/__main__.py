@@ -39,7 +39,7 @@ def main() -> int:
 
     emoji, ru, kk = RISK[result.risk]
     print(f"\n{emoji} {kk if result.language == 'kk' else ru} — {result.score}/100   [{result.category}]")
-    engine = "ИИ (Claude)" if result.engine == "llm" else "правила"
+    engine = {"llm": "ИИ (Claude)", "rules": "правила", "demo": "заготовка (DEMO_MODE)"}[result.engine]
     print(f"Движок: {engine}" + (f" — {result.note}" if result.note else ""))
     lang = {"kk": "казахский", "ru": "русский"}[result.language]
     print(f"Язык ответа: {lang}" + ("  (сообщение на смешанном казахско-русском)" if result.mixed_language else ""))

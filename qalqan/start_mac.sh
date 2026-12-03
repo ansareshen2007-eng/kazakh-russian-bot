@@ -1,0 +1,148 @@
+#!/bin/bash
+# =====================================================================
+# QALQAN — запуск одной командой (Mac): бот и панель в отдельных окнах Терминала, Telegram — на чате с ботом.
+#
+#   bash ~/qalqan-demo/qalqan/start_mac.sh            # запустить (прошлый запуск остановится сам)
+#   bash ~/qalqan-demo/qalqan/start_mac.sh --stage    # ПЕРЕД ВЫСТУПЛЕНИЕМ: демо-режим + чистая база + проверка
+#   bash ~/qalqan-demo/qalqan/start_mac.sh --normal   # выключить демо-режим (ответы снова от ИИ)
+#   bash ~/qalqan-demo/qalqan/start_mac.sh --stop     # остановить бота и панель
+# =====================================================================
+
+PORT=8501
+PANEL_URL="http://localhost:$PORT/graph"
+WAIT_BOT=30     # секунд ждём, пока бот выйдет на связь
+WAIT_PANEL=60   # секунд ждём панель
+AWAKE=7200      # --stage: столько секунд экран не гаснет (2 часа)
+
+say()  { printf '\n\033[1m%s\033[0m\n' "$*"; }
+ok()   { printf '  ✅ %s\n' "$*"; }
+warn() { printf '  ⚠️  %s\n' "$*"; }
+die()  { printf '\n❌ %s\n' "$*" >&2; exit 1; }
+
+usage() {
+    sed -n '5,8p' "$0" | sed 's/^# *//'
+    exit 1
+}
+
+running() { pgrep -f 'qalqan[.]bot|qalqan[./]sword' >/dev/null 2>&1; }
+
+stop_all() {  # Ctrl+C боту и панели; кто не остановился за 5 секунд — принудительно
+    local i=0
+    if running; then
+        pkill -INT -f 'qalqan[.]bot|qalqan[./]sword' 2>/dev/null || true
+        while [ "$i" -lt 10 ] && running; do
+            sleep 0.5
+            i=$((i + 1))
+        done
+        pkill -9 -f 'qalqan[.]bot|qalqan[./]sword' 2>/dev/null || true
+        ok "остановил прошлый запуск"
+    fi
+    rm -f "$DIR/data/bot_heartbeat.json"
+}
+
+open_window() {  # $1 — заголовок окна, $2 — команда
+    osascript - "$1" "$2" "$DIR" >/dev/null <<'OSA'
+on run argv
+    set winTitle to item 1 of argv
+    set cmd to item 2 of argv
+    set projectDir to item 3 of argv
+    tell application "Terminal"
+        activate
+        set t to do script "cd " & quoted form of projectDir & " && source .venv/bin/activate && clear && " & cmd
+        set custom title of t to winTitle
+    end tell
+end run
+OSA
+}
+
+bot_state() {  # печатает «online имя_бота» / «lost …» / «off»
+    "$VPY" -c 'from qalqan import heartbeat as h; s = h.status(); print(s.state, s.username)' 2>/dev/null || echo off
+}
+
+main() {
+    set -Eeuo pipefail
+    trap 'printf "\n❌ Что-то пошло не так (строка %s). Пришли в чат последние строки отсюда.\n" "$LINENO" >&2' ERR
+    [ "$(uname -s)" = "Darwin" ] || die "Этот скрипт — для Mac. На другом компьютере запускай вручную (README)."
+    DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+    VPY="$DIR/.venv/bin/python"
+    [ -x "$VPY" ] || die "Сначала установка: bash $DIR/setup_mac.sh"
+    cd "$DIR"
+
+    local mode="${1:-}"
+    case "$mode" in
+        "") ;;
+        --stage)
+            say "Подготовка к выступлению"
+            "$VPY" -m qalqan.setenv DEMO_MODE true
+            ;;
+        --normal)
+            "$VPY" -m qalqan.setenv DEMO_MODE false
+            ;;
+        --stop)
+            stop_all
+            say "Бот и панель остановлены."
+            exit 0
+            ;;
+        *) usage ;;
+    esac
+
+    say "Запуск QALQAN"
+    stop_all
+    if [ "$mode" = "--stage" ]; then
+        "$VPY" -m qalqan.demo.load --wipe-all >/dev/null
+        ok "база чистая: только вымышленный демо-датасет, сигналы с репетиции удалены"
+        "$VPY" -m qalqan.doctor --online || warn "doctor нашёл проблемы — смотри пункты с ❌ выше"
+    fi
+
+    open_window "QALQAN · Щит (бот)" "python -m qalqan.bot"
+    open_window "QALQAN · Меч (панель)" "python -m qalqan.sword --no-browser"
+    ok "открыл два окна Терминала: бот и панель"
+
+    echo "  Жду, пока бот выйдет на связь…"
+    local state="off" user="" i=0
+    while [ "$i" -lt "$WAIT_BOT" ]; do
+        read -r state user <<<"$(bot_state)" || true
+        [ "$state" = "online" ] && break
+        sleep 1
+        i=$((i + 1))
+    done
+    if [ "$state" = "online" ]; then
+        ok "бот на связи: @$user"
+        if open "tg://resolve?domain=$user" >/dev/null 2>&1; then
+            ok "открыл чат с ботом в Telegram"
+        else
+            warn "Telegram для Mac не найден — поставь его из App Store и открой чат с @$user"
+        fi
+    else
+        warn "бот не вышел на связь за $WAIT_BOT сек — посмотри окно «QALQAN · Щит»: там написана причина"
+    fi
+
+    echo "  Жду панель…"
+    i=0
+    until curl -fs -o /dev/null "http://localhost:$PORT/_stcore/health"; do
+        sleep 1
+        i=$((i + 1))
+        [ "$i" -lt "$WAIT_PANEL" ] || die "Панель не запустилась — посмотри окно «QALQAN · Меч»."
+    done
+    open "$PANEL_URL"
+    ok "панель открыта: $PANEL_URL"
+
+    say "Готово к показу 🛡️"
+    if [ "$mode" = "--stage" ]; then
+        if command -v caffeinate >/dev/null 2>&1; then
+            nohup caffeinate -di -t "$AWAKE" >/dev/null 2>&1 &
+            ok "экран не погаснет $((AWAKE / 3600)) часа"
+        fi
+        echo "  • Сценарий и чек-лист: $DIR/qalqan/demo/SCRIPT.md"
+        echo "  • Telegram — на левую половину экрана: кликни по нему и нажми Fn+Control+←"
+        echo "  • Браузер с панелью — на правую: Fn+Control+→"
+        echo "  • Под заголовком панели должно быть «🤖 бот на связи · … · 🎬 демо-режим»"
+        echo "  • Включи «Не беспокоить» (Пункт управления → Фокусирование), чтобы уведомления не вылезли на проектор"
+        echo "  • Ничего не пересылай боту «на пробу»: проба попадёт в базу. Если всё же переслал — запусти --stage ещё раз"
+    fi
+    echo "  Остановить всё: bash $DIR/start_mac.sh --stop"
+}
+
+if [ "${QALQAN_SOURCE_ONLY:-}" != "1" ]; then
+    main "$@"
+fi

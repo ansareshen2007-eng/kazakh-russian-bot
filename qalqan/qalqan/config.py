@@ -18,6 +18,7 @@ PACKAGE_DIR = Path(__file__).resolve().parent   # .../qalqan/qalqan
 PROJECT_ROOT = PACKAGE_DIR.parent               # .../qalqan  (здесь лежит .env)
 ENV_FILE = PROJECT_ROOT / ".env"
 MIN_SALT_LENGTH = 16
+BOT_TOKEN_RE = re.compile(r"\d{6,}:[A-Za-z0-9_-]{30,}")  # вид токена от @BotFather: 123456789:AAH...
 
 load_dotenv(ENV_FILE)
 
@@ -75,6 +76,37 @@ settings = load_settings()
 
 # Строка «HASH_SALT=...» в .env (в том числе «HASH_SALT=», «HASH_SALT = ""», «export HASH_SALT=»)
 _SALT_LINE = re.compile(rb"(?m)^[ \t]*(?:export[ \t]+)?HASH_SALT[ \t]*=.*?(\r?)$")
+
+
+def _env_line(name: str) -> re.Pattern[bytes]:
+    """Строка «NAME=...» в .env, как у соли; в первой строке файла может стоять BOM (так сохраняет Блокнот)."""
+    return re.compile(rb"(?m)^(?P<bom>\xef\xbb\xbf)?[ \t]*(?:export[ \t]+)?" + re.escape(name.encode("ascii"))
+                      + rb"[ \t]*=.*?(?P<cr>\r?)$")
+SAFE_VALUE = re.compile(r"[\w\-:.@/+=]*")  # токены, ключи, модели, true/false — без пробелов, кавычек и #
+
+
+def set_env_value(name: str, value: str, env_file: Path | None = None) -> None:
+    """Записать NAME=value в .env: заменить строку с этим именем или добавить в конец. Остальное не трогаем.
+
+    Работаем с байтами, как ensure_salt: кодировка, BOM и переводы строк Windows не пострадают.
+    """
+    if not re.fullmatch(r"[A-Z][A-Z0-9_]*", name):
+        raise ValueError(f"странное имя настройки: {name!r}")
+    if not SAFE_VALUE.fullmatch(value):
+        raise ValueError(f"в значении {name} есть пробелы, кавычки или другие лишние символы")
+    path = Path(env_file or ENV_FILE)
+    raw = path.read_bytes() if path.exists() else b""
+    new_line = f"{name}={value}".encode("utf-8")
+    line = _env_line(name)
+    if line.search(raw):
+        raw = line.sub(lambda m: (m["bom"] or b"") + new_line + m["cr"], raw)
+    else:
+        newline = b"\r\n" if b"\r\n" in raw else b"\n"
+        if raw and not raw.endswith(b"\n"):
+            raw += newline
+        raw += new_line + newline
+    path.write_bytes(raw)
+    os.environ[name] = value
 
 
 def ensure_salt(env_file: Path | None = None) -> str:

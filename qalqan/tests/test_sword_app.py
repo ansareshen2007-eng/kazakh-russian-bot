@@ -231,3 +231,53 @@ def test_launcher_when_panel_already_runs(monkeypatch, capsys):
     assert launcher.main(["--port", "8510"]) == 0
     assert "уже занят" in capsys.readouterr().out
     assert opened == ["http://localhost:8510"]
+
+
+# ---------------- План Б и демо-режим (этап 6) ----------------
+@pytest.fixture
+def demo_on(loaded, monkeypatch):
+    monkeypatch.setattr(sword_app, "settings", dataclasses.replace(sword_app.settings, demo_mode=True))
+    return loaded
+
+
+def test_plan_b_when_bot_is_offline(demo_on):
+    at = page("page_graph")
+    assert "🎬 демо-режим" in texts(at.caption)
+    assert "План Б" in texts(at.markdown)
+    labels = [b.label for b in at.button]
+    assert labels[:3] == ["📨 №1 · аренда карты", "📨 №2 · қазақша", "📨 №3 · честная вакансия"]
+
+    at.button[0].click().run()
+    assert not at.exception
+    assert "Сигнал (имитация пересылки) прилип к сети №1 — теперь в ней 17 объявлений." in texts(at.toast)
+    assert at.selectbox[0].value == 1  # сеть открылась сама, как при пересылке в бот
+    assert "Сеть №1: 17 объявлений, 3 контакта" in texts(at.markdown)
+
+
+def test_plan_b_rows_are_marked_as_simulation(demo_on):
+    at = page("page_signals")
+    next(b for b in at.button if b.label.startswith("📨 №2")).click().run()
+    assert not at.exception
+    first = at.dataframe[0].value.iloc[0]
+    assert first["Источник"] == "🆕 имитация" and first["Анализ"] == "заготовка"
+    assert first["Где"].startswith("План Б")
+    assert metric(at, "Студентов-датчиков") == "0"  # имитация — не студент
+
+    source = next(g for g in at.button_group if g.label == "Источник")
+    source.set_value("shield").run()  # фильтр «бот» показывает и имитацию пересылки
+    assert at.dataframe[0].value.iloc[0]["Источник"] == "🆕 имитация"
+    source = next(g for g in at.button_group if g.label == "Источник")
+    source.set_value("demo").run()
+    assert "🆕 имитация" not in set(at.dataframe[0].value["Источник"])
+
+
+def test_no_plan_b_when_bot_is_online(demo_on):
+    heartbeat.beat("qalqan_shield_bot", ai=True)
+    at = page("page_graph")
+    assert "План Б" not in texts(at.markdown)
+    assert not any(b.label.startswith("📨") for b in at.button)
+
+
+def test_no_plan_b_without_demo_mode(loaded):
+    at = page("page_graph")
+    assert "План Б" not in texts(at.markdown) and "демо-режим" not in texts(at.caption)

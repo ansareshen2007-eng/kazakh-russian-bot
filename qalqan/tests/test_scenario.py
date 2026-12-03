@@ -1,0 +1,127 @@
+"""Этап 6: сценарные сообщения для сцены и DEMO_MODE (заготовленные ответы, План Б)."""
+import dataclasses
+import re
+
+import pytest
+
+import qalqan.analyzer as analyzer_pkg
+from qalqan import legal
+from qalqan.analyzer import analyze
+from qalqan.db import Database
+from qalqan.demo import load, scenario
+from qalqan.sword import live
+from qalqan.sword.graph import build_snapshot
+
+SCENARIOS = scenario.load_scenarios()
+DATA = load.load_dataset()
+
+
+def test_three_scenarios_with_valid_answers():
+    assert [s.id for s in SCENARIOS] == [1, 2, 3]
+    assert [s.answer.language for s in SCENARIOS] == ["ru", "kk", "ru"]
+    assert [s.answer.risk for s in SCENARIOS] == ["high", "high", "low"]
+    for s in SCENARIOS:
+        legal.note(s.answer.legal_note_key, s.answer.language)  # ключ есть в legal.yaml
+        assert 2 <= len(s.answer.actions) <= 4 and s.answer.signs and s.answer.explanation
+
+
+def test_answers_do_not_invent_law():
+    """Закон — только из legal.yaml: в заготовках нет статей, сроков и названий кодексов (кроме номера 102)."""
+    for s in SCENARIOS:
+        text = " ".join([s.answer.explanation, *s.answer.signs, *s.answer.actions])
+        assert not re.search(r"232|\bУК\b|\bҚК\b|кодекс|стать[яи]|\bбаб|\bлет\b|\bжыл", text, re.I), (s.id, text)
+
+
+@pytest.mark.parametrize("sc", SCENARIOS, ids=lambda s: f"№{s.id}")
+def test_forwarded_scenario_is_found(sc):
+    assert scenario.find(sc.text) is sc
+    assert scenario.find("  " + sc.text.upper().replace(" ", "   ") + " 🔥🔥 ") is sc  # регистр, пробелы, смайлики
+    assert scenario.find(sc.text[:40] + sc.text[41:]) is sc                            # опечатка: пропала буква
+    assert scenario.find("Смотри, что пришло:\n" + sc.text) is sc                      # с припиской
+
+
+@pytest.mark.parametrize("text", [
+    "", "   ", "Привет! Это бот?", "Сдай карту в аренду, 50 000 тг в день. Пиши @demo_arenda_kart",
+    *(ad["text"] for ad in DATA["ads"]),
+])
+def test_other_messages_are_not_scenarios(text):
+    assert scenario.find(text) is None
+
+
+@pytest.mark.parametrize("sc", SCENARIOS, ids=lambda s: f"№{s.id}")
+def test_demo_mode_answers_instantly_with_prepared_answer(sc):
+    a = analyze(sc.text, demo=True)  # use_llm=True: в тестах настоящий ИИ запрещён — значит, до него не дошло
+    assert a.engine == "demo" and a.explanation == sc.answer.explanation and a.risk == sc.answer.risk
+    assert a.contacts == analyze(sc.text, use_llm=False, demo=False).contacts  # контакты — из текста, как всегда
+    assert f"№{sc.id}" in a.note
+
+
+@pytest.mark.parametrize("sc", SCENARIOS, ids=lambda s: f"№{s.id}")
+def test_without_demo_mode_rules_give_the_same_risk(sc):
+    """Если DEMO_MODE забыли включить, а ИИ недоступен, сцена всё равно не развалится."""
+    a = analyze(sc.text, use_llm=False, demo=False)
+    assert a.engine == "rules" and a.risk == sc.answer.risk and a.category == sc.answer.category
+
+
+def test_demo_mode_follows_env(monkeypatch):
+    sc = SCENARIOS[0]
+    assert analyze(sc.text, use_llm=False).engine == "rules"  # по умолчанию DEMO_MODE выключен
+    monkeypatch.setattr(analyzer_pkg, "settings", dataclasses.replace(analyzer_pkg.settings, demo_mode=True))
+    assert analyze(sc.text, use_llm=False).engine == "demo"
+    assert analyze("Требуется курьер, оплата каждый день", use_llm=False).engine == "rules"  # остальное как обычно
+
+
+def test_scenarios_stick_to_the_networks_from_the_script(tmp_path):
+    """Номера сетей в scenario.yaml (и в SCRIPT.md) совпадают с тем, что покажет панель."""
+    db = Database(tmp_path / "q.db")
+    load.load_into(db, DATA)
+    keys = {c.number: c.key for c in build_snapshot(db.all_signals()).clusters}
+    ids = {sc.id: db.save_signal(sc.text, analyze(sc.text, demo=True), user_hash="a" * 64) for sc in SCENARIOS}
+    snap = build_snapshot(db.all_signals())
+    for sc in SCENARIOS:
+        assert snap.cluster_of.get(ids[sc.id]) == sc.network, sc.id
+    # ключи сетей не изменились — ИИ-приманка, прогнанная накануне, покажется сразу и после пересылки
+    assert {c.number: c.key for c in snap.clusters} == keys
+    script = (scenario.SCENARIO_FILE.parent / "SCRIPT.md").read_text(encoding="utf-8")
+    for sc in SCENARIOS:
+        if sc.network:
+            assert f"сети №{sc.network}" in script, sc.id
+
+
+def test_plan_b_signal_is_marked_and_not_a_student(tmp_path):
+    db = Database(tmp_path / "q.db")
+    load.load_into(db, DATA)
+    seen = live.last_id(build_snapshot(db.all_signals()))
+    scenario.simulate(db, 1)
+    [arrival] = live.arrivals(build_snapshot(db.all_signals()), seen)
+    assert arrival.signal["source"] == "stage" and arrival.cluster.number == 1
+    assert arrival.message == "Сигнал (имитация пересылки) прилип к сети №1 — теперь в ней 17 объявлений."
+    assert db.unique_students() == 0  # имитация — не студент-датчик
+    with pytest.raises(ValueError):
+        scenario.simulate(db, 9)
+
+
+def test_cli_lists_and_copies(monkeypatch, capsys):
+    assert scenario.main([]) == 0
+    out = capsys.readouterr().out
+    assert all(sc.text in out for sc in SCENARIOS)
+
+    copied = {}
+
+    def fake_run(cmd, input, env, check):
+        copied.update(cmd=cmd, text=input.decode("utf-8"), lang=env["LC_ALL"])
+
+    monkeypatch.setattr(scenario.subprocess, "run", fake_run)
+    assert scenario.main(["--copy", "2"]) == 0
+    assert copied == {"cmd": ["pbcopy"], "text": SCENARIOS[1].text, "lang": "en_US.UTF-8"}
+    assert "скопировано" in capsys.readouterr().out
+    assert scenario.main(["--copy", "7"]) == 1
+
+
+def test_cli_without_clipboard_prints_text(monkeypatch, capsys):
+    def no_pbcopy(*args, **kwargs):
+        raise FileNotFoundError("pbcopy")
+
+    monkeypatch.setattr(scenario.subprocess, "run", no_pbcopy)
+    assert scenario.main(["--copy", "1"]) == 0
+    assert SCENARIOS[0].text in capsys.readouterr().out

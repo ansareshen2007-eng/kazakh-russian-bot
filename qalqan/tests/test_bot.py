@@ -258,3 +258,34 @@ def test_html_in_ai_answer_is_escaped():
 def test_longest_answer_fits_telegram_limit():
     a = analyze(DROP_RU + " " + DROP_KK, use_llm=False)
     assert len(texts.render_result(a)) < 4096
+
+
+# ---------------- DEMO_MODE (этап 6) ----------------
+def test_demo_mode_answers_scenario_instantly(tmp_path):
+    from functools import partial
+
+    from qalqan.demo import scenario
+
+    sc = scenario.load_scenarios()[0]
+    dp, bot, session, db = make(tmp_path, analyze_fn=partial(analyze, demo=True), placeholder_after=0.5)
+    started = time.perf_counter()
+    tg.feed(dp, bot, tg.message_update(sc.text, forwarded=True))
+    assert time.perf_counter() - started < 0.5  # без «Проверяю…» и без ожидания ИИ
+    [answer] = session.sent_texts()
+    assert answer.startswith("<b>🔴 Высокий риск</b> — 97/100")
+    assert "Это вербовка в дропперы." in answer and "232-1" in answer  # закон — как всегда, из legal.yaml
+    assert "без ИИ" not in answer and "EditMessageText" not in session.kinds()
+    [saved] = db.recent_signals()
+    assert saved["engine"] == "demo" and saved["user_hash"]  # обычный сигнал от студента
+
+
+def test_demo_mode_kazakh_scenario(tmp_path):
+    from functools import partial
+
+    from qalqan.demo import scenario
+
+    sc = scenario.load_scenarios()[1]
+    dp, bot, session, _ = make(tmp_path, analyze_fn=partial(analyze, demo=True))
+    tg.feed(dp, bot, tg.message_update(sc.text, lang="ru"))
+    answer = session.sent_texts()[0]
+    assert answer.startswith("<b>🔴 Жоғары қауіп</b>") and "Бұл — дропперлікке тарту." in answer

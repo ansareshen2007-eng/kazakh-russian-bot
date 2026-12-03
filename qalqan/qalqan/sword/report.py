@@ -85,7 +85,11 @@ def _period(signals: list[dict], dates_only: bool = False) -> tuple[str, str]:
 def _channel(s: dict) -> str:
     if s.get("channel"):
         return s["channel"]
-    return "переслано студентом в бот" if s["source"] == "shield" else SOURCE_RU.get(s["source"], s["source"])
+    if s["source"] == "shield":
+        return "переслано студентом в бот"
+    if s["source"] == "stage":
+        return "имитация пересылки на показе (без интернета), не от студента"
+    return SOURCE_RU.get(s["source"], s["source"])
 
 
 def conclusions(snapshot: Snapshot, cluster: Cluster, simulation: Simulation | None = None,

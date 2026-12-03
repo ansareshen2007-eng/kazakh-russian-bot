@@ -142,3 +142,83 @@ def test_doctor_explains_network_that_breaks_https(monkeypatch, capsys):
     out = _online(monkeypatch, capsys, urlopen)
     assert "подменяет сертификаты" in out and "Раздай интернет с телефона" in out
     assert doctor.problems
+
+
+def test_doctor_says_plainly_when_there_is_no_ai_key(monkeypatch, capsys):
+    import anthropic
+
+    monkeypatch.setattr(anthropic, "Anthropic", _NoAI)
+    monkeypatch.setattr(doctor, "problems", [])
+    doctor.check_online(dataclasses.replace(config.settings, bot_token="", anthropic_api_key=""))
+    out = capsys.readouterr().out
+    assert "ANTHROPIC_API_KEY пустой" in out and "RuntimeError" not in out
+    assert not doctor.problems  # без ключа работают правила — это не ошибка
+
+
+# ---------------- запись настроек в .env из Терминала (setup_mac.sh, start_mac.sh) ----------------
+from qalqan import setenv  # noqa: E402
+
+TOKEN = "123456789:" + "A" * 35
+
+
+def test_set_env_value_replaces_and_appends(tmp_path):
+    env = tmp_path / ".env"
+    env.write_bytes(b"\xef\xbb\xbfBOT_TOKEN=\r\n# comment\r\nDEMO_MODE=false\r\n")
+    config.set_env_value("BOT_TOKEN", TOKEN, env)
+    config.set_env_value("DEMO_MODE", "true", env)
+    config.set_env_value("BAIT_MODEL", "claude-opus-5-5", env)
+    assert env.read_bytes() == (b"\xef\xbb\xbfBOT_TOKEN=" + TOKEN.encode() + b"\r\n# comment\r\nDEMO_MODE=true\r\n"
+                                b"BAIT_MODEL=claude-opus-5-5\r\n")
+    for bad in ("a b", 'x"y', "x#y", "line\nbreak"):
+        with pytest.raises(ValueError):
+            config.set_env_value("BAIT_MODEL", bad, env)
+
+
+@pytest.fixture
+def env_file(tmp_path, monkeypatch):
+    env = tmp_path / ".env"
+    env.write_text(TEMPLATE + "ANTHROPIC_API_KEY=\nDEMO_MODE=false\n", "utf-8")
+    monkeypatch.setattr(setenv, "ENV_FILE", env)
+    monkeypatch.setattr(config, "ENV_FILE", env)
+    for name in ("BOT_TOKEN", "ANTHROPIC_API_KEY", "DEMO_MODE"):
+        monkeypatch.setenv(name, "")  # set_env_value пишет и в окружение — после теста вернётся как было
+    return env
+
+
+def test_setenv_reads_secret_from_stdin_and_hides_it(env_file, monkeypatch, capsys):
+    import io
+
+    monkeypatch.setattr("sys.stdin", io.StringIO(TOKEN + "\n"))
+    assert setenv.main(["BOT_TOKEN", "-"]) == 0
+    out = capsys.readouterr().out
+    assert "BOT_TOKEN: задан" in out and TOKEN not in out
+    assert f"BOT_TOKEN={TOKEN}\n" in env_file.read_text("utf-8")
+
+
+@pytest.mark.parametrize("args, message", [
+    (["BOT_TOKEN", "привет"], "не похоже на токен"),
+    (["ANTHROPIC_API_KEY", "abc"], "sk-ant-"),
+    (["DEMO_MODE", "maybe"], "true или false"),
+    (["HASH_SALT", "x"], "так менять нельзя"),
+])
+def test_setenv_refuses_bad_values(env_file, capsys, args, message):
+    before = env_file.read_text("utf-8")
+    assert setenv.main(args) == 1
+    assert message in capsys.readouterr().out
+    assert env_file.read_text("utf-8") == before  # файл не тронут
+
+
+def test_setenv_demo_mode_words(env_file, capsys):
+    assert setenv.main(["demo_mode", "ON"]) == 0
+    assert "DEMO_MODE=true\n" in env_file.read_text("utf-8") and "DEMO_MODE: true" in capsys.readouterr().out
+    assert setenv.main(["DEMO_MODE", "off"]) == 0
+    assert "DEMO_MODE=false\n" in env_file.read_text("utf-8")
+
+
+def test_doctor_checks_demo_mode(monkeypatch, capsys):
+    monkeypatch.setattr(doctor, "problems", [])
+    doctor.check_demo_mode(True)
+    assert "заготовленные ответы на 3 сценарных сообщения" in capsys.readouterr().out
+    doctor.check_demo_mode(False)
+    assert "DEMO_MODE=false" in capsys.readouterr().out
+    assert not doctor.problems

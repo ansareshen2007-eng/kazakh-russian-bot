@@ -1,6 +1,7 @@
 """Живое обновление панели (этап 5): какие сигналы из бота новые и что про них сказать.
 
-Панель раз в несколько секунд перечитывает базу. Новый сигнал от студента:
+Панель раз в несколько секунд перечитывает базу. Новый сигнал от студента (или «План Б» — имитация
+пересылки из панели в DEMO_MODE, когда у бота нет интернета):
 - всплывает уведомлением «прилип к сети №1 — теперь в ней 17 объявлений»;
 - на графе обведён кольцом с подписью «новое» (первые NEW_WINDOW минут);
 - в таблице сигналов помечен 🆕.
@@ -16,6 +17,8 @@ from qalqan.sword.graph import ADS_FORMS, Cluster, Snapshot, count
 REFRESH_SECONDS = 3                  # как часто панель перечитывает базу
 NEW_WINDOW = timedelta(minutes=10)   # столько сигнал из бота считается «новым»
 MAX_TOASTS = 3                       # больше уведомлений за раз не показываем — остальные одной строкой
+LIVE_SOURCES = ("shield", "stage")   # что считается «пришло сейчас»: бот и имитация пересылки (План Б)
+SUBJECT = {"shield": "Новый сигнал из бота", "stage": "Сигнал (имитация пересылки)"}
 
 
 @dataclass(frozen=True)
@@ -28,12 +31,13 @@ class Arrival:
 
     @property
     def message(self) -> str:
+        who = SUBJECT.get(self.signal["source"], SUBJECT["shield"])
         if self.cluster is None:
-            return "Новый сигнал из бота. Общих контактов с другими объявлениями пока нет."
+            return f"{who}. Общих контактов с другими объявлениями пока нет."
         n, ads = self.cluster.number, count(len(self.cluster.signal_ids), ADS_FORMS)
         if self.new_cluster:
-            return f"Новый сигнал из бота связал объявления в новую сеть №{n}: {ads}."
-        return f"Новый сигнал из бота прилип к сети №{n} — теперь в ней {ads}."
+            return f"{who} связал объявления в новую сеть №{n}: {ads}."
+        return f"{who} прилип к сети №{n} — теперь в ней {ads}."
 
 
 def last_id(snapshot: Snapshot) -> int:
@@ -41,10 +45,10 @@ def last_id(snapshot: Snapshot) -> int:
 
 
 def arrivals(snapshot: Snapshot, seen_id: int) -> list[Arrival]:
-    """Сигналы из бота, пришедшие после seen_id, по порядку. Демо-объявления сюда не попадают."""
+    """Сигналы из бота (и имитации пересылки), пришедшие после seen_id, по порядку. Демо-датасет сюда не попадает."""
     result = []
     for s in snapshot.signals:
-        if s["id"] <= seen_id or s["source"] != "shield":
+        if s["id"] <= seen_id or s["source"] not in LIVE_SOURCES:
             continue
         cluster = snapshot.cluster(snapshot.cluster_of.get(s["id"]))
         result.append(Arrival(signal=s, cluster=cluster,
@@ -56,7 +60,7 @@ def fresh_ids(snapshot: Snapshot, now: datetime | None = None, window: timedelta
     """Сигналы из бота за последние window минут — их подсвечиваем на графе и в таблице."""
     since = (now or datetime.now(timezone.utc)) - window
     return frozenset(s["id"] for s in snapshot.signals
-                     if s["source"] == "shield" and datetime.fromisoformat(s["created_at"]) >= since)
+                     if s["source"] in LIVE_SOURCES and datetime.fromisoformat(s["created_at"]) >= since)
 
 
 def focus(new: list[Arrival]) -> int | None:

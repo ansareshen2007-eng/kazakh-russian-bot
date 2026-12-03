@@ -38,7 +38,7 @@ def load_into(db: Database, dataset: dict, *, now: datetime | None = None, wipe_
     risks: Counter = Counter()
     for ad in sorted(dataset["ads"], key=lambda a: -a["minutes_ago"]):
         created_at = (now - timedelta(minutes=ad["minutes_ago"])).isoformat(timespec="seconds")
-        analysis = analyze(ad["text"], use_llm=False)
+        analysis = analyze(ad["text"], use_llm=False, demo=False)
         db.save_signal(ad["text"], analysis, source=SOURCE, channel=ad["channel"], created_at=created_at)
         risks[analysis.risk] += 1
     return risks

@@ -28,10 +28,11 @@ from qalqan.analyzer import llm  # noqa: E402
 from qalqan.config import settings  # noqa: E402
 from qalqan.db import Database  # noqa: E402
 from qalqan.demo import load as demo_load  # noqa: E402
+from qalqan.demo import scenario  # noqa: E402
 from qalqan.sword import bait_sim, live, report  # noqa: E402
 from qalqan.sword.graph import (ADS_FORMS, CATEGORY_RU, KIND_RU, PICK, RISK_ICON, RISK_RU,  # noqa: E402
-                                SOURCE_RU, Snapshot, build_snapshot, count, fmt_time, graph_chart, local_time,
-                                pretty_contact, top_signs)
+                                SOURCE_RU, WHERE_RU, Snapshot, build_snapshot, count, fmt_time, graph_chart,
+                                local_time, pretty_contact, top_signs)
 
 SIM_LABEL = "СИМУЛЯЦИЯ. В реальности — только по согласованию с полицией"
 SIM_BANNER = (
@@ -49,6 +50,7 @@ AVATAR = {"recruiter": "🕴️", "bait": "🎓"}
 SCRIPT_PAUSE = 0.6  # секунд между репликами заготовленного диалога — чтобы он «печатался», как живой
 NONE_LABEL = "Все сети — кликни по сети на графе или выбери здесь"
 SIGNAL_FORMS = ("сигнал", "сигнала", "сигналов")
+ENGINE_RU = {"llm": "ИИ", "rules": "правила", "demo": "заготовка"}
 PAGES: dict[str, st.Page] = {}
 
 
@@ -91,8 +93,32 @@ def _live_tick(snap: Snapshot) -> list[live.Arrival]:
     if len(new) > live.MAX_TOASTS:
         st.toast(f"И ещё {count(len(new) - live.MAX_TOASTS, SIGNAL_FORMS)} из бота.", icon="🆕")
     st.caption(f"🟢 Обновляется само каждые {live.REFRESH_SECONDS} сек · проверено в {datetime.now():%H:%M:%S} · "
-               + heartbeat.status().label)
+               + heartbeat.status().label + (" · 🎬 демо-режим" if settings.demo_mode else ""))
     return new
+
+
+def _plan_b() -> None:
+    """DEMO_MODE, а бот не на связи: сценарное сообщение можно «переслать» прямо из панели.
+
+    В базе и в отчёте такой сигнал подписан «имитация», студента за ним нет. Когда бот на связи, кнопок нет.
+    """
+    if not settings.demo_mode or heartbeat.status().state == "online":
+        return
+    scenarios = scenario.load_scenarios()
+    with st.container(border=True):
+        st.markdown("**🎬 План Б — у бота нет интернета.** Имитировать пересылку сценарного сообщения "
+                    "(в базе и в отчёте будет подписано «имитация»):")
+        for col, sc in zip(st.columns(len(scenarios)), scenarios):
+            col.button(f"📨 №{sc.id} · {sc.button}", key=f"plan_b_{sc.id}", width="stretch",
+                       on_click=_simulate, args=(sc.id,))
+
+
+def _simulate(scenario_id: int) -> None:
+    scenario.simulate(Database(), scenario_id)  # уведомление и подсветку сети покажет _live_tick, как для бота
+
+
+def _where(s: dict) -> str:
+    return s["channel"] or WHERE_RU.get(s["source"], "")
 
 
 def _md(text: str) -> str:
@@ -181,6 +207,7 @@ def _go(page: str, number: int | None) -> None:
 # ---------------------------------------------------------------------------
 PERIODS = {"24h": ("сутки", timedelta(days=1)), "7d": ("неделя", timedelta(days=7)),
            "30d": ("месяц", timedelta(days=30)), "all": ("всё", None)}
+SOURCE_FILTER = {"shield": live.LIVE_SOURCES, "demo": ("demo",)}  # «бот» — и сигналы Плана Б (они подписаны «имитация»)
 WHEN = st.column_config.DatetimeColumn("Когда", format="DD.MM HH:mm", width=92)
 
 
@@ -212,6 +239,7 @@ def _signals_live() -> None:
     if not snap.signals:
         _empty_state(db)
         return
+    _plan_b()
     fresh = live.fresh_ids(snap)
 
     f1, f2, f3, f4 = st.columns([3.1, 2.9, 1.8, 2.6])  # по ширине содержимого — чтобы ничего не обрезалось
@@ -229,7 +257,7 @@ def _signals_live() -> None:
     rows = [s for s in reversed(snap.signals)
             if (not risks or s["risk"] in risks)
             and (since is None or datetime.fromisoformat(s["created_at"]) >= since)
-            and (source in (None, "all") or s["source"] == source)
+            and (source in (None, "all") or s["source"] in SOURCE_FILTER[source])
             and _matches(s, query)]
 
     in_nets = sum(bool(snap.cluster_of.get(s["id"])) for s in rows)
@@ -258,8 +286,8 @@ def _signals_live() -> None:
         "Схема": CATEGORY_RU.get(s["category"], s["category"]),
         "Текст": " ".join(s["text"].split()),
         "Контакты": _contacts_line(s["contacts"]),
-        "Где": s["channel"] or "переслано в бот",
-        "Анализ": "ИИ" if s["engine"] == "llm" else "правила",
+        "Где": _where(s),
+        "Анализ": ENGINE_RU.get(s["engine"], s["engine"]),
     } for s in rows])
     event = st.dataframe(
         # ключ меняется с приходом сигнала: выбор строки сбрасывается, а не «переезжает» на соседнюю
@@ -290,7 +318,7 @@ def _signal_details(snap: Snapshot, s: dict) -> None:
     with st.container(border=True):
         st.markdown(f"**{RISK_ICON[s['risk']]} {RISK_RU[s['risk']].capitalize()} риск · {s['score']}/100 · "
                     f"{CATEGORY_RU.get(s['category'], s['category'])}** · {fmt_time(s['created_at'], True)} · "
-                    f"{_md(s['channel'] or 'переслано в бот')}")
+                    f"{_md(_where(s))}")
         st.markdown("> " + _md(s["text"]))
         if s["signs"]:
             st.markdown("**Признаки:** " + "; ".join(_md(x) for x in s["signs"]))
@@ -336,6 +364,7 @@ def _graph_live() -> None:
     if not snap.signals:
         _empty_state(db)
         return
+    _plan_b()
 
     target = live.focus(new)
     if target is not None:  # новый сигнал прилип к сети — сразу показываем именно её

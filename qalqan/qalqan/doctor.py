@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import importlib
 import json
-import re
 import ssl
 import sys
 import urllib.error
@@ -67,14 +66,14 @@ def check_packages() -> None:
 
 def check_env():
     print("\n3) Файл .env")
-    from qalqan.config import ENV_FILE, MIN_SALT_LENGTH, ensure_salt, settings
+    from qalqan.config import BOT_TOKEN_RE, ENV_FILE, MIN_SALT_LENGTH, ensure_salt, settings
 
     if not ENV_FILE.exists():
         report(FAIL, f".env не найден ({ENV_FILE}). Скопируй .env.example в .env и заполни")
         return settings
     report(OK, ".env найден")
 
-    if re.fullmatch(r"\d{6,}:[A-Za-z0-9_-]{30,}", settings.bot_token):
+    if BOT_TOKEN_RE.fullmatch(settings.bot_token):
         report(OK, "BOT_TOKEN задан, формат правильный")
     elif settings.bot_token:
         report(FAIL, "BOT_TOKEN задан, но формат странный (ожидается 123456789:AAH...)")
@@ -97,9 +96,23 @@ def check_env():
                      "и при следующей проверке соль создастся сама")
 
     report(OK, f"база: {settings.db_path}")
-    report(OK if not settings.demo_mode else WARN,
-           f"DEMO_MODE={'true — заготовленные ответы' if settings.demo_mode else 'false'}")
+    check_demo_mode(settings.demo_mode)
     return settings
+
+
+def check_demo_mode(enabled: bool) -> None:
+    """Режим показа: заготовленные ответы должны читаться — иначе на сцене ответят правила."""
+    if not enabled:
+        report(OK, "DEMO_MODE=false — обычный режим")
+        return
+    from qalqan.demo import scenario
+
+    try:
+        n = len(scenario.load_scenarios())
+    except Exception as e:  # noqa: BLE001 — сломанный scenario.yaml должен быть виден до выхода на сцену
+        report(FAIL, f"DEMO_MODE=true, но заготовки не читаются ({type(e).__name__}) — проверь demo/scenario.yaml")
+        return
+    report(WARN, f"DEMO_MODE=true — режим показа: заготовленные ответы на {n} сценарных сообщения")
 
 
 def _https_context() -> ssl.SSLContext:
@@ -158,7 +171,10 @@ def check_online(settings) -> None:
     except anthropic.APIStatusError as e:
         report(FAIL, f"Anthropic: ошибка сервера {e.status_code}")
     except Exception as e:  # noqa: BLE001 — например, ключа нет совсем
-        report(WARN, f"Anthropic: ИИ недоступен ({type(e).__name__}) — будет запасной анализатор")
+        if not settings.anthropic_api_key:
+            report(WARN, "Anthropic: пропускаю, ANTHROPIC_API_KEY пустой — будет запасной анализатор")
+        else:
+            report(WARN, f"Anthropic: ИИ недоступен ({type(e).__name__}) — будет запасной анализатор")
 
 
 def main() -> int:

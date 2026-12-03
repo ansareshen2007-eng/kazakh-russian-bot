@@ -240,7 +240,10 @@ async def amain() -> int:
 
     ai = f"включён ({settings.anthropic_model})" if settings.anthropic_api_key else "ВЫКЛЮЧЕН (нет ключа) — работают правила"
     print(f"✅ Щит запущен: https://t.me/{me.username}")
-    print(f"   ИИ: {ai}\n   База: {shield.db.path}\n   Остановить: Ctrl+C\n")
+    print(f"   ИИ: {ai}")
+    if settings.demo_mode:
+        print("   🎬 DEMO_MODE: на 3 сценарных сообщения — мгновенные заготовленные ответы")
+    print(f"   База: {shield.db.path}\n   Остановить: Ctrl+C\n")
 
     await bot.delete_webhook(drop_pending_updates=True)  # не отвечать на сообщения, пришедшие, пока бот спал
     ai_on = bool(settings.anthropic_api_key)
