@@ -10,6 +10,7 @@ from __future__ import annotations
 import importlib
 import json
 import re
+import ssl
 import sys
 import urllib.error
 import urllib.request
@@ -101,17 +102,36 @@ def check_env():
     return settings
 
 
+def _https_context() -> ssl.SSLContext:
+    """Те же сертификаты, что у бота (aiogram берёт их из certifi).
+
+    Без этого на Mac с Python от python.org проверка пишет «Telegram недоступен»,
+    пока не запущен Install Certificates.command, хотя сам бот работает.
+    """
+    try:
+        import certifi
+    except ImportError:
+        return ssl.create_default_context()
+    return ssl.create_default_context(cafile=certifi.where())
+
+
 def check_online(settings) -> None:
     print("\n4) Связь (интернет)")
     # Telegram: getMe — безопасный запрос «кто я», ничего не меняет
     if settings.bot_token:
         url = f"https://api.telegram.org/bot{settings.bot_token}/getMe"
         try:
-            with urllib.request.urlopen(url, timeout=10) as resp:
+            with urllib.request.urlopen(url, timeout=10, context=_https_context()) as resp:
                 data = json.load(resp)
             report(OK, f"Telegram: бот @{data['result']['username']} отвечает")
         except urllib.error.HTTPError as e:
             report(FAIL, f"Telegram отклонил токен (HTTP {e.code}) — проверь BOT_TOKEN")
+        except urllib.error.URLError as e:
+            if isinstance(e.reason, ssl.SSLCertVerificationError):
+                report(FAIL, "Telegram: эта сеть подменяет сертификаты HTTPS (так бывает в Wi-Fi организаций) — "
+                             "бот через неё не подключится. Раздай интернет с телефона")
+            else:
+                report(FAIL, f"Telegram недоступен: {type(e).__name__} — проверь интернет")
         except Exception as e:  # noqa: BLE001
             report(FAIL, f"Telegram недоступен: {type(e).__name__}")
     else:

@@ -1,4 +1,5 @@
 """Соль создаётся сама: пустая строка HASH_SALT в .env заполняется один раз и больше не меняется."""
+import dataclasses
 import re
 
 import pytest
@@ -95,3 +96,49 @@ def test_doctor_creates_salt(tmp_path, monkeypatch, capsys):
     assert len(salt_in(env)) >= MIN_SALT_LENGTH
     assert not any("HASH_SALT" in p for p in doctor.problems)
     assert salt_in(env) not in out  # саму соль не печатаем
+
+
+# ---------------- doctor --online: проверка Telegram ----------------
+class _NoAI:
+    def __init__(self, **kwargs):
+        raise RuntimeError("в тестах настоящий API запрещён")
+
+
+def _online(monkeypatch, capsys, urlopen) -> str:
+    import anthropic
+
+    monkeypatch.setattr(doctor.urllib.request, "urlopen", urlopen)
+    monkeypatch.setattr(anthropic, "Anthropic", _NoAI)
+    monkeypatch.setattr(doctor, "problems", [])
+    doctor.check_online(dataclasses.replace(config.settings, bot_token="1:x"))
+    return capsys.readouterr().out
+
+
+def test_doctor_checks_telegram_with_bots_certificates(monkeypatch, capsys):
+    """Как у бота: свой набор сертификатов, а не системный (на Mac он бывает пустым)."""
+    import io
+    import json
+    import ssl
+
+    seen = {}
+
+    def urlopen(url, timeout, context):
+        seen["context"] = context
+        return io.BytesIO(json.dumps({"result": {"username": "qalqan_shield_bot"}}).encode())
+
+    out = _online(monkeypatch, capsys, urlopen)
+    assert "бот @qalqan_shield_bot отвечает" in out
+    assert isinstance(seen["context"], ssl.SSLContext) and seen["context"].verify_mode == ssl.CERT_REQUIRED
+    assert "1:x" not in out  # токен не печатаем
+
+
+def test_doctor_explains_network_that_breaks_https(monkeypatch, capsys):
+    import ssl
+    import urllib.error
+
+    def urlopen(url, timeout, context):
+        raise urllib.error.URLError(ssl.SSLCertVerificationError(1, "certificate verify failed"))
+
+    out = _online(monkeypatch, capsys, urlopen)
+    assert "подменяет сертификаты" in out and "Раздай интернет с телефона" in out
+    assert doctor.problems

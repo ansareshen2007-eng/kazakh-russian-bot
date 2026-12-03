@@ -15,17 +15,19 @@
 
 | Программа | Windows | macOS |
 |---|---|---|
-| **Python 3.12 или 3.13** (не самую новую 3.15 — под неё может не быть готовых пакетов) | python.org → Downloads → Windows installer (64-bit). В первом окне установщика **обязательно отметь галочку «Add python.exe to PATH»** | python.org → Downloads → macOS installer |
+| **Python 3.12 или 3.13** (не самую новую 3.15 — под неё может не быть готовых пакетов) | python.org → Downloads → Windows installer (64-bit). В первом окне установщика **обязательно отметь галочку «Add python.exe to PATH»** | **python.org/downloads/macos** → самая верхняя строка «Python 3.13.…», где есть ссылка «macOS 64-bit universal2 installer» (подходит и для M-чипов, и для Intel). Большая жёлтая кнопка на главной python.org даёт самую новую версию — она не нужна |
 | **Git** | git-scm.com → Download for Windows, всё по умолчанию | в терминале `git --version` — macOS сама предложит установить |
 
-Проверка (Windows: открой **PowerShell**; macOS: **Терминал**):
+Проверка (Windows: открой **PowerShell**; macOS: **Терминал** — `Cmd+Пробел`, набери «Терминал», `Enter`):
 
 ```
-python --version
+python --version       # Windows
+python3.13 --version   # macOS
 git --version
 ```
 
-Должно быть `Python 3.12.x` / `3.13.x` и `git version ...`. На macOS вместо `python` пиши `python3`.
+Должно быть `Python 3.12.x` / `3.13.x` и `git version ...`. На macOS команды `python` до создания окружения нет —
+это нормально, там пиши `python3.13`.
 
 ### Скачать проект
 
@@ -35,6 +37,11 @@ cd kazakh-russian-bot/qalqan
 ```
 
 Обновить код позже: `git pull`.
+
+Если `git clone` пишет `destination path 'kazakh-russian-bot' already exists` — папка с таким именем уже есть
+(например, от старой попытки). Не трогай её, скачай в новую папку — допиши её имя в конец команды:
+`git clone -b claude/qalqan-dropper-protection-9gtexx https://github.com/ansareshen2007-eng/kazakh-russian-bot.git qalqan-demo`
+и дальше `cd qalqan-demo/qalqan`.
 
 ### Виртуальное окружение и пакеты
 
@@ -49,12 +56,13 @@ pip install -r requirements.txt
 Если PowerShell пишет «выполнение сценариев отключено» — один раз выполни
 `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`, ответь `Y` и повтори активацию.
 
-**macOS:**
+**macOS (Терминал):**
 ```
-python3 -m venv .venv
+python3.13 -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt
 ```
+Сообщение `[notice] A new release of pip is available` — не ошибка, его можно не замечать.
 
 После активации в начале строки терминала появится `(.venv)`. **Активировать нужно в каждом новом окне терминала.**
 
@@ -65,7 +73,9 @@ copy .env.example .env      # Windows
 cp .env.example .env        # macOS
 ```
 
-Открой `.env` в Блокноте / TextEdit и заполни две строки (третья, соль, заполнится сама):
+Открой `.env`: Windows — `notepad .env`, macOS — `open -e .env` (откроется TextEdit; файлы с точкой в начале
+Finder прячет, поэтому открываем из терминала). Заполни две строки (третья, соль, заполнится сама), сохрани
+(`Ctrl+S` / `Cmd+S`):
 
 1. **BOT_TOKEN** — токен бота:
    Telegram → найди **@BotFather** → `/newbot` → придумай имя (например, `QALQAN`) → придумай username, который заканчивается на `bot` (например, `qalqan_shield_bot`; если занят — добавь цифры). BotFather пришлёт токен вида `123456789:AAH...` — вставь его.
@@ -293,5 +303,5 @@ qalqan/
       report.py      # HTML-отчёт по сети (PDF — через печать в браузере)
   .streamlit/config.toml  # настройки панели (светлая тема, без лишних меню)
   reports/           # сохранённые отчёты (не попадают в git)
-  tests/             # ~465 тестов: анализатор, база, бот (с фальшивым Telegram), соль, демо-датасет, Меч
+  tests/             # 467 тестов: анализатор, база, бот (с фальшивым Telegram), соль, демо-датасет, Меч
 ```
