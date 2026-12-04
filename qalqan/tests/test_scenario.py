@@ -49,11 +49,60 @@ def test_other_messages_are_not_scenarios(text):
 
 
 @pytest.mark.parametrize("sc", SCENARIOS, ids=lambda s: f"№{s.id}")
-def test_demo_mode_answers_instantly_with_prepared_answer(sc):
-    a = analyze(sc.text, demo=True)  # use_llm=True: в тестах настоящий ИИ запрещён — значит, до него не дошло
+def test_demo_mode_without_ai_key_answers_instantly_with_prepared_answer(sc):
+    a = analyze(sc.text, demo=True)  # ключа нет (тесты его прячут) — до ИИ даже не дошло, ждать нечего
     assert a.engine == "demo" and a.explanation == sc.answer.explanation and a.risk == sc.answer.risk
     assert a.contacts == analyze(sc.text, use_llm=False, demo=False).contacts  # контакты — из текста, как всегда
-    assert f"№{sc.id}" in a.note
+    assert a.note == f"DEMO_MODE: заготовленный ответ на сценарное сообщение №{sc.id}"
+
+
+def test_demo_mode_with_ai_answers_live():
+    """Ключ есть — на сцене отвечает настоящий ИИ, заготовка не нужна."""
+    from tests.test_llm import GOOD_ANSWER, FakeAPI
+
+    api = FakeAPI(GOOD_ANSWER)
+    sc = SCENARIOS[0]
+    a = analyze(sc.text, demo=True, client=api.client())
+    assert a.engine == "llm" and a.note is None and len(api.requests) == 1
+    assert a.explanation == GOOD_ANSWER["explanation"]  # ответ ИИ, а не заготовка
+    assert a.contacts == analyze(sc.text, use_llm=False, demo=False).contacts
+
+
+@pytest.mark.parametrize("make_api, reason", [
+    (lambda F: F(status=402, error_type="billing_error"), "на балансе Anthropic нет денег"),
+    (lambda F: F(status=529, error_type="overloaded_error"), "перегружен"),
+    (lambda F: F(raw_text="не json"), "не прошёл проверку"),
+], ids=["пустой-баланс", "перегрузка", "сломанный-ответ"])
+def test_demo_mode_falls_back_to_prepared_answer_not_rules(make_api, reason):
+    """ИИ не ответил на сценарное сообщение — показываем заготовку (её текст проверен заранее), а не правила."""
+    from tests.test_llm import FakeAPI
+
+    sc = SCENARIOS[1]  # қазақша
+    a = analyze(sc.text, demo=True, client=make_api(FakeAPI).client())
+    assert a.engine == "demo" and a.explanation == sc.answer.explanation
+    assert a.note.startswith(f"DEMO_MODE: заготовленный ответ на сценарное сообщение №{sc.id}; ИИ не ответил: ")
+    assert reason in a.note
+
+
+def test_demo_mode_without_internet_answers_with_prepared_answer_at_once_next_time():
+    import httpx2
+
+    from tests.test_llm import FakeAPI
+
+    api = FakeAPI(error=httpx2.ConnectError("нет сети"))
+    first = analyze(SCENARIOS[0].text, demo=True, client=api.client())
+    second = analyze(SCENARIOS[2].text, demo=True, client=api.client())
+    assert first.engine == second.engine == "demo" and second.risk == "low"
+    assert len(api.requests) == 1  # после сбоя связи ИИ минуту не дёргаем — следующая заготовка мгновенно
+
+
+def test_demo_mode_with_ai_checks_other_messages_as_usual():
+    from tests.test_llm import GOOD_ANSWER, FakeAPI
+
+    a = analyze("Требуется курьер, оплата каждый день", demo=True, client=FakeAPI(GOOD_ANSWER).client())
+    assert a.engine == "llm"
+    a = analyze("Требуется курьер, оплата каждый день", demo=True, client=FakeAPI(status=500).client())
+    assert a.engine == "rules"  # не сценарное — заготовки нет, отвечают правила
 
 
 @pytest.mark.parametrize("sc", SCENARIOS, ids=lambda s: f"№{s.id}")
@@ -113,7 +162,7 @@ def test_doctor_checks_stage_readiness(tmp_path, monkeypatch, capsys):
     assert "база пустая" in capsys.readouterr().out
 
     load.load_into(db, DATA)
-    doctor.check_stage(db, bait_dir)
+    doctor.check_stage(db, bait_dir, ai=False)
     out = capsys.readouterr().out
     assert "приманка для сети №1 не прогнана" in out and "приманка для сети №3 не прогнана" in out
 
@@ -121,11 +170,16 @@ def test_doctor_checks_stage_readiness(tmp_path, monkeypatch, capsys):
     for n in (1, 3):
         brief = bait_sim.brief_from_cluster(snap, snap.cluster(n))
         bait_sim.save(bait_sim.run_simulation(brief, use_llm=False), bait_dir)
-    doctor.check_stage(db, bait_dir)
+    doctor.check_stage(db, bait_dir, ai=False)
     out = capsys.readouterr().out
     assert "сообщение №1 прилипнет к сети №1, ИИ-приманка для неё готова" in out
     assert "сообщение №2 прилипнет к сети №3, ИИ-приманка для неё готова" in out
     assert "репетиции" not in out and not doctor.problems
+
+    doctor.check_stage(db, bait_dir, ai=True)  # ключ появился, а приманка прогнана без него — заготовка
+    out = capsys.readouterr().out
+    assert "приманка для неё — заготовленный диалог. Ключ ИИ есть — прогони её заново" in out
+    assert not doctor.problems  # предупреждение: с заготовкой показ всё равно пройдёт
 
     db.save_signal(SCENARIOS[0].text, analyze(SCENARIOS[0].text, demo=True), user_hash="a" * 64)  # проба
     doctor.check_stage(db, bait_dir)

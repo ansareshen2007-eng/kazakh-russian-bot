@@ -179,6 +179,10 @@ def _render_examples() -> str:
 
 
 SYSTEM_PROMPT = _INSTRUCTIONS + _render_examples()
+# Метка кэша — в конце неизменной части (промт + примеры): повторные проверки читают её из кэша — дешевле и быстрее.
+# Час, а не 5 минут: проверка перед выступлением (start_mac.sh --stage) прогревает кэш, и на сцене он ещё жив.
+# (Метка на весь запрос легла бы после текста студента — он каждый раз новый, кэш бы только писался.)
+SYSTEM_BLOCKS = [{"type": "text", "text": SYSTEM_PROMPT, "cache_control": {"type": "ephemeral", "ttl": "1h"}}]
 
 # ---------------------------------------------------------------------------
 # Вызов API
@@ -192,6 +196,33 @@ _skip_until = 0.0
 
 class LLMError(Exception):
     """ИИ не смог дать проверенный ответ — нужно переключиться на правила."""
+
+
+def explain_api_error(e: Exception, model: str | None = None) -> str:
+    """Причина сбоя ИИ простыми словами — для doctor, лога бота и панели. Ключ в текст не попадает."""
+    if isinstance(e, anthropic.APITimeoutError):
+        return "ИИ не ответил вовремя (таймаут) — медленный интернет?"
+    if isinstance(e, anthropic.APIConnectionError):
+        return f"нет связи с ИИ ({type(e).__name__}) — проверь интернет"
+    if not isinstance(e, anthropic.APIStatusError):
+        return f"ИИ не ответил ({type(e).__name__})"
+    kind = getattr(e, "type", None) or ""
+    detail = str(getattr(e, "api_message", None) or "")
+    if isinstance(e, anthropic.AuthenticationError):
+        return "ключ ИИ неверный (ANTHROPIC_API_KEY) — создай новый ключ в Console и введи его: start_mac.sh --key"
+    if e.status_code == 402 or kind == "billing_error" or "credit balance" in detail.lower():
+        return "на балансе Anthropic нет денег — пополни в Console: Billing → Buy credits"
+    if isinstance(e, anthropic.PermissionDeniedError):
+        return "этому ключу доступ запрещён (403) — проверь ключ и организацию в Console"
+    if isinstance(e, anthropic.NotFoundError):
+        return f"модель {model or settings.anthropic_model} не найдена — проверь ANTHROPIC_MODEL в .env"
+    if isinstance(e, anthropic.RateLimitError):
+        if getattr(e, "error_code", None) == "enforced_spend_limit_reached":
+            return "достигнут месячный лимит расходов — подними его в Console: Settings → Limits"
+        return "слишком много запросов к ИИ (429) — подожди минуту"
+    if e.status_code >= 500:
+        return f"сервер Anthropic перегружен или недоступен ({e.status_code}) — попробуй через минуту"
+    return f"ИИ отклонил запрос ({e.status_code}): {detail[:160] or kind}"
 
 
 def get_client() -> anthropic.Anthropic:
@@ -232,22 +263,19 @@ def analyze_llm(text: str, client: anthropic.Anthropic | None = None) -> LLMAnal
         response = client.beta.messages.parse(
             model=settings.anthropic_model,
             max_tokens=MAX_TOKENS,
-            system=SYSTEM_PROMPT,
+            system=SYSTEM_BLOCKS,
             messages=[{"role": "user", "content": f"<message>\n{text}\n</message>"}],
             output_format=LLMAnalysis,
             output_config={"effort": "low"},  # классификация — быстрее и дешевле
             # если модель откажется отвечать по правилам безопасности, сервер сам повторит на запасной модели
             betas=["server-side-fallback-2026-07-01"],
             fallbacks="default",
-            cache_control={"type": "ephemeral"},  # промт кэшируется — повторные проверки дешевле и быстрее
         )
     except anthropic.APIConnectionError as e:  # нет интернета или таймаут
         trip_circuit()
-        raise LLMError(f"нет связи с ИИ ({type(e).__name__})") from e
-    except anthropic.AuthenticationError as e:
-        raise LLMError("ключ ИИ неверный (ANTHROPIC_API_KEY)") from e
-    except anthropic.APIStatusError as e:
-        raise LLMError(f"ошибка API {e.status_code}") from e
+        raise LLMError(explain_api_error(e)) from e
+    except anthropic.APIStatusError as e:  # неверный ключ, нет денег на балансе, перегрузка…
+        raise LLMError(explain_api_error(e)) from e
     except TypeError as e:
         if "authentication" in str(e).lower():  # ключа нет вообще
             raise LLMError("нет ключа ИИ (ANTHROPIC_API_KEY в .env)") from e

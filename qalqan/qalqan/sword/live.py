@@ -2,7 +2,8 @@
 
 Панель раз в несколько секунд перечитывает базу. Новый сигнал от студента (или «План Б» — имитация
 пересылки из панели в DEMO_MODE, когда у бота нет интернета):
-- всплывает уведомлением «прилип к сети №1 — теперь в ней 17 объявлений»;
+- всплывает уведомлением «прилип к сети №1 — теперь в ней 17 объявлений. Ответ бота — от ИИ.»
+  (кто ответил студенту — ИИ, правила или заготовка: на сцене так видно, можно ли сказать «это ответил ИИ»);
 - на графе обведён кольцом с подписью «новое» (первые NEW_WINDOW минут);
 - в таблице сигналов помечен 🆕.
 Здесь только логика, без Streamlit, — чтобы её можно было проверить тестами.
@@ -19,6 +20,8 @@ NEW_WINDOW = timedelta(minutes=10)   # столько сигнал из бота
 MAX_TOASTS = 3                       # больше уведомлений за раз не показываем — остальные одной строкой
 LIVE_SOURCES = ("shield", "stage")   # что считается «пришло сейчас»: бот и имитация пересылки (План Б)
 SUBJECT = {"shield": "Новый сигнал из бота", "stage": "Сигнал (имитация пересылки)"}
+ANSWERED_BY = {"llm": "Ответ бота — от ИИ.", "rules": "Ответ бота — по правилам, без ИИ.",
+               "demo": "Ответ бота — заготовка для показа."}
 
 
 @dataclass(frozen=True)
@@ -33,11 +36,15 @@ class Arrival:
     def message(self) -> str:
         who = SUBJECT.get(self.signal["source"], SUBJECT["shield"])
         if self.cluster is None:
-            return f"{who}. Общих контактов с другими объявлениями пока нет."
-        n, ads = self.cluster.number, count(len(self.cluster.signal_ids), ADS_FORMS)
-        if self.new_cluster:
-            return f"{who} связал объявления в новую сеть №{n}: {ads}."
-        return f"{who} прилип к сети №{n} — теперь в ней {ads}."
+            text = f"{who}. Общих контактов с другими объявлениями пока нет."
+        elif self.new_cluster:
+            text = f"{who} связал объявления в новую сеть №{self.cluster.number}: " \
+                   f"{count(len(self.cluster.signal_ids), ADS_FORMS)}."
+        else:
+            text = f"{who} прилип к сети №{self.cluster.number} — " \
+                   f"теперь в ней {count(len(self.cluster.signal_ids), ADS_FORMS)}."
+        by = ANSWERED_BY.get(self.signal.get("engine", "")) if self.signal["source"] == "shield" else None
+        return f"{text} {by}" if by else text  # «имитация пересылки» и так подписана — ей приписка не нужна
 
 
 def last_id(snapshot: Snapshot) -> int:

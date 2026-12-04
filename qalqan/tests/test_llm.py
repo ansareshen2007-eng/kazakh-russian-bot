@@ -23,16 +23,18 @@ GOOD_ANSWER = {
 class FakeAPI:
     """Фальшивый сервер Anthropic: запоминает запросы и отдаёт заготовленный ответ."""
 
-    def __init__(self, answer=None, *, status=200, stop_reason="end_turn", raw_text=None, error=None):
+    def __init__(self, answer=None, *, status=200, stop_reason="end_turn", raw_text=None, error=None,
+                 error_type="api_error", message="boom", details=None):
         self.requests = []
         self.answer, self.status, self.stop_reason, self.raw_text, self.error = answer, status, stop_reason, raw_text, error
+        self.error_body = {"type": error_type, "message": message, **({"details": details} if details else {})}
 
     def handler(self, request: httpx2.Request) -> httpx2.Response:
         self.requests.append(request)
         if self.error:
             raise self.error
         if self.status != 200:
-            return httpx2.Response(self.status, json={"type": "error", "error": {"type": "api_error", "message": "boom"}})
+            return httpx2.Response(self.status, json={"type": "error", "error": self.error_body})
         text = self.raw_text if self.raw_text is not None else json.dumps(self.answer, ensure_ascii=False)
         return httpx2.Response(200, json={
             "id": "msg_test", "type": "message", "role": "assistant", "model": settings.anthropic_model,
@@ -66,7 +68,10 @@ def test_llm_success_and_request_shape():
     assert body["fallbacks"] == "default"
     assert "server-side-fallback-2026-07-01" in req.headers["anthropic-beta"]
     assert "<message>" in body["messages"][0]["content"]
-    assert "## Примеры" in body["system"]
+    [system] = body["system"]
+    assert "## Примеры" in system["text"]
+    # кэш — на неизменном промте, а не на всём запросе: иначе метка встанет после текста студента и не прочитается
+    assert system["cache_control"] == {"type": "ephemeral", "ttl": "1h"} and "cache_control" not in body
 
 
 def test_llm_legal_claims_are_removed():
@@ -89,13 +94,35 @@ def test_llm_score_matches_risk():
     (FakeAPI(dict(GOOD_ANSWER, legal_note_key="article_190")), "не прошёл проверку"),
     (FakeAPI(GOOD_ANSWER, stop_reason="refusal"), "отказалась"),
     (FakeAPI(GOOD_ANSWER, stop_reason="max_tokens"), "обрезан"),
-    (FakeAPI(status=500), "ошибка API 500"),
+    (FakeAPI(status=500), "перегружен или недоступен (500)"),
 ])
 def test_llm_failures_fall_back_to_rules(api, reason):
     r = analyze(DROP_TEXT, client=api.client())
     assert r.engine == "rules"
     assert reason in r.note
     assert r.category == "drop_recruitment" and r.risk == "high"  # правила всё равно поймали
+
+
+@pytest.mark.parametrize("api,reason", [
+    (FakeAPI(status=401, error_type="authentication_error"), "ключ ИИ неверный"),
+    (FakeAPI(status=402, error_type="billing_error", message="Your credit balance is too low to access the Anthropic API."),
+     "на балансе Anthropic нет денег"),
+    (FakeAPI(status=400, error_type="invalid_request_error",  # так эта ошибка выглядела раньше
+             message="Your credit balance is too low to access the Anthropic API."), "на балансе Anthropic нет денег"),
+    (FakeAPI(status=403, error_type="permission_error"), "доступ запрещён"),
+    (FakeAPI(status=404, error_type="not_found_error"), "не найдена"),
+    (FakeAPI(status=429, error_type="rate_limit_error"), "слишком много запросов"),
+    (FakeAPI(status=429, error_type="rate_limit_error", details={"error_code": "enforced_spend_limit_reached"}),
+     "лимит расходов"),
+    (FakeAPI(status=529, error_type="overloaded_error"), "перегружен"),
+    (FakeAPI(status=400, error_type="invalid_request_error", message="fallbacks: unknown beta"),
+     "ИИ отклонил запрос (400): fallbacks: unknown beta"),
+])
+def test_api_errors_are_explained_in_plain_words(api, reason):
+    """Автор читает это в doctor и в окне бота: из причины должно быть понятно, что делать."""
+    r = analyze(DROP_TEXT, client=api.client())
+    assert r.engine == "rules" and reason in r.note
+    assert "sk-ant" not in r.note  # ключ в тексты не попадает
 
 
 def test_no_internet_falls_back_and_skips_ai_for_a_while():

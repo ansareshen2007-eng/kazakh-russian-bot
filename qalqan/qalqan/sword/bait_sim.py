@@ -266,11 +266,9 @@ def _ask(client: anthropic.Anthropic, role: str, brief: ClusterBrief, turns: lis
         )
     except anthropic.APIConnectionError as e:  # нет интернета или таймаут
         llm.trip_circuit()
-        raise BaitError(f"нет связи с ИИ ({type(e).__name__})") from e
-    except anthropic.AuthenticationError as e:
-        raise BaitError("ключ ИИ неверный (ANTHROPIC_API_KEY)") from e
-    except anthropic.APIStatusError as e:
-        raise BaitError(f"ошибка API {e.status_code}") from e
+        raise BaitError(llm.explain_api_error(e)) from e
+    except anthropic.APIStatusError as e:  # неверный ключ, нет денег на балансе, перегрузка…
+        raise BaitError(llm.explain_api_error(e, model)) from e
     except TypeError as e:
         if "authentication" in str(e).lower():
             raise BaitError("нет ключа ИИ (ANTHROPIC_API_KEY в .env)") from e

@@ -4,7 +4,8 @@
 #
 #   bash ~/qalqan-demo/qalqan/start_mac.sh            # запустить (прошлый запуск остановится сам)
 #   bash ~/qalqan-demo/qalqan/start_mac.sh --stage    # ПЕРЕД ВЫСТУПЛЕНИЕМ: демо-режим + чистая база + проверка
-#   bash ~/qalqan-demo/qalqan/start_mac.sh --normal   # выключить демо-режим (ответы снова от ИИ)
+#   bash ~/qalqan-demo/qalqan/start_mac.sh --key      # ввести или заменить ключ ИИ, проверить его и запустить
+#   bash ~/qalqan-demo/qalqan/start_mac.sh --normal   # выключить демо-режим (без заготовок для сцены)
 #   bash ~/qalqan-demo/qalqan/start_mac.sh --stop     # остановить бота и панель
 # =====================================================================
 
@@ -20,8 +21,33 @@ warn() { printf '  ⚠️  %s\n' "$*"; }
 die()  { printf '\n❌ %s\n' "$*" >&2; exit 1; }
 
 usage() {
-    sed -n '5,8p' "$0" | sed 's/^# *//'
+    sed -n '5,9p' "$0" | sed 's/^# *//'
     exit 1
+}
+
+ask_key() {  # ключ ИИ: ввод не виден, в .env идёт через stdin (ни на экран, ни в историю команд), потом проверка
+    local value="" tries=0
+    echo "  Ключ создаётся на platform.claude.com → API keys → Create key (начинается с sk-ant-)."
+    while [ "$tries" -lt 3 ]; do
+        tries=$((tries + 1))
+        printf '  Вставь ключ (Cmd+V) и нажми Enter. Символы не видны — так и задумано:\n  → '
+        IFS= read -r -s value || value=""
+        printf '\n'
+        if [ -z "$value" ]; then
+            warn "пусто — скопируй ключ ещё раз, вставь (Cmd+V) и нажми Enter"
+            continue
+        fi
+        if printf '%s' "$value" | "$VPY" -m qalqan.setenv ANTHROPIC_API_KEY -; then
+            value=""
+            if "$VPY" -m qalqan.doctor --ai; then
+                return 0
+            fi
+            warn "ключ записан, но ИИ пока не отвечает — причина в строке с ❌. Пока что отвечают правила"
+            return 1
+        fi
+    done
+    value=""
+    die "Ключ не записан. Запусти эту команду ещё раз."
 }
 
 running() { pgrep -f 'qalqan[.]bot|qalqan[./]sword' >/dev/null 2>&1; }
@@ -91,6 +117,11 @@ main() {
             ;;
         --normal)
             "$VPY" -m qalqan.setenv DEMO_MODE false
+            ;;
+        --key)
+            say "Ключ ИИ (Anthropic)"
+            ask_key || problems=$((problems + 1))
+            mode=""  # дальше — обычный запуск: бот и панель перечитают .env с новым ключом
             ;;
         --stop)
             stop_all

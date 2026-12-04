@@ -155,6 +155,57 @@ def test_doctor_says_plainly_when_there_is_no_ai_key(monkeypatch, capsys):
     assert not doctor.problems  # без ключа работают правила — это не ошибка
 
 
+def _ai_check(monkeypatch, capsys, api, **overrides) -> str:
+    """doctor --online с ключом: вместо Anthropic — фальшивый сервер из test_llm (ни денег, ни интернета)."""
+    import anthropic
+
+    client, seen = api.client(), {}
+
+    def make(**kwargs):
+        seen.update(kwargs)
+        return client
+
+    monkeypatch.setattr(anthropic, "Anthropic", make)
+    monkeypatch.setattr(doctor, "problems", [])
+    doctor.check_ai(dataclasses.replace(config.settings, anthropic_api_key="sk-ant-test-123", **overrides))
+    assert seen["api_key"] == "sk-ant-test-123" and seen["max_retries"] == 0
+    return capsys.readouterr().out
+
+
+def test_doctor_ai_check_makes_the_same_request_as_the_bot(monkeypatch, capsys):
+    """Бесплатная проверка «есть ли модель» не видит пустой баланс и отклонённые параметры — нужна настоящая."""
+    from tests.test_llm import GOOD_ANSWER, FakeAPI
+
+    api = FakeAPI(GOOD_ANSWER)
+    out = _ai_check(monkeypatch, capsys, api)
+    assert f"ИИ работает: {config.settings.anthropic_model}, пробное объявление — 🔴 93/100 за" in out
+    assert len(api.requests) == 1 and "/v1/messages" in str(api.requests[0].url)
+    assert "sk-ant-test-123" not in out and not doctor.problems
+
+
+@pytest.mark.parametrize("status, kind, message, expected", [
+    (402, "billing_error", "Your credit balance is too low to access the Anthropic API.",
+     ["❌ ИИ не работает: на балансе Anthropic нет денег — пополни в Console"]),
+    (401, "authentication_error", "invalid x-api-key", ["❌ ИИ не работает: ключ ИИ неверный", "start_mac.sh --key"]),
+], ids=["пустой-баланс", "неверный-ключ"])
+def test_doctor_ai_check_says_what_to_do(monkeypatch, capsys, status, kind, message, expected):
+    from tests.test_llm import FakeAPI
+
+    out = _ai_check(monkeypatch, capsys, FakeAPI(status=status, error_type=kind, message=message))
+    for text in expected:
+        assert text in out, text
+    assert doctor.problems  # ключ есть, а ИИ не работает — это ошибка: на сцене ждут ИИ
+
+
+def test_doctor_warns_when_ai_is_slow(monkeypatch, capsys):
+    from tests.test_llm import GOOD_ANSWER, FakeAPI
+
+    monkeypatch.setattr(doctor, "SLOW_AI_SECONDS", -1.0)
+    out = _ai_check(monkeypatch, capsys, FakeAPI(GOOD_ANSWER))
+    assert "ИИ работает" in out and "долгая пауза" in out
+    assert not doctor.problems  # медленно — предупреждение, не ошибка
+
+
 # ---------------- запись настроек в .env из Терминала (setup_mac.sh, start_mac.sh) ----------------
 from qalqan import setenv  # noqa: E402
 
@@ -218,7 +269,9 @@ def test_setenv_demo_mode_words(env_file, capsys):
 def test_doctor_checks_demo_mode(monkeypatch, capsys):
     monkeypatch.setattr(doctor, "problems", [])
     doctor.check_demo_mode(True)
-    assert "заготовленные ответы на 3 сценарных сообщения" in capsys.readouterr().out
+    assert "заготовленные ответы на 3 сценарных сообщения (ключа ИИ нет)" in capsys.readouterr().out
+    doctor.check_demo_mode(True, ai=True)
+    assert "на 3 сценарных сообщения отвечает ИИ, а если он не ответит — заготовленный ответ" in capsys.readouterr().out
     doctor.check_demo_mode(False)
     assert "DEMO_MODE=false" in capsys.readouterr().out
     assert not doctor.problems

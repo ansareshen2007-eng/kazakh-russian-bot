@@ -1,9 +1,10 @@
 """Анализатор QALQAN: analyze(text) → Analysis.
 
 Сам выбирает движок:
-  0. DEMO_MODE=true и это одно из 3 сценарных сообщений для сцены — сразу готовый ответ (demo/scenario.yaml);
   1. ИИ (Claude) — если есть ключ и интернет;
   2. запасной анализатор на правилах — если ИИ недоступен, тормозит или ответил не по схеме.
+На сцене (DEMO_MODE=true) у 3 сценарных сообщений вместо правил запасной вариант — заготовленный ответ
+(demo/scenario.yaml): с ключом отвечает ИИ вживую, без ключа или при сбое — сразу заготовка.
 Контакты (@username, телефоны, ссылки) всегда достаёт extract.py — не ИИ.
 Понимает казахский, русский и смешанный текст (шала-казахский), в том числе без казахских букв.
 """
@@ -25,15 +26,18 @@ __all__ = ["analyze", "extract_contacts"]
 def analyze(text: str, *, use_llm: bool = True, client=None, demo: bool | None = None) -> Analysis:
     """Проверить текст объявления. Никогда не падает: в худшем случае ответят правила.
 
-    demo — режим показа (DEMO_MODE): на сценарные сообщения сразу готовый ответ. По умолчанию — как в .env.
+    demo — режим показа (DEMO_MODE), по умолчанию — как в .env. На сценарное сообщение отвечает ИИ,
+    а если ключа нет или ИИ не ответил — заготовленный ответ (не правила).
     """
     text = (text or "").strip()
+    ready = None
     if settings.demo_mode if demo is None else demo:
         from qalqan.demo import scenario  # здесь, а не наверху: scenario сам пользуется анализатором
 
         ready = scenario.prepared(text)
-        if ready is not None:
-            return ready
+        ai_ready = use_llm and (client is not None or bool(settings.anthropic_api_key))
+        if ready is not None and not ai_ready:
+            return ready  # ИИ выключен — заготовка сразу, без ожидания
     contacts = extract_contacts(text)
     mixed = language_profile(text)[1]
 
@@ -47,6 +51,9 @@ def analyze(text: str, *, use_llm: bool = True, client=None, demo: bool | None =
             base = llm.analyze_llm(text, client=client)
             return Analysis(**base.model_dump(), contacts=contacts, engine="llm", mixed_language=mixed)
         except llm.LLMError as e:
+            if ready is not None:  # сцена: ИИ не ответил — заготовка лучше правил
+                log.warning("ИИ не ответил на сценарное сообщение — показываю заготовку (%s)", e)
+                return ready.model_copy(update={"note": f"{ready.note}; ИИ не ответил: {e}"})
             note = f"ИИ недоступен: {e}"
             log.warning("Переключаюсь на правила — %s", e)
 

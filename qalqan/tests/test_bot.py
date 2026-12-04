@@ -289,3 +289,40 @@ def test_demo_mode_kazakh_scenario(tmp_path):
     tg.feed(dp, bot, tg.message_update(sc.text, lang="ru"))
     answer = session.sent_texts()[0]
     assert answer.startswith("<b>🔴 Жоғары қауіп</b>") and "Бұл — дропперлікке тарту." in answer
+
+
+# ---------------- Сцена с ИИ (этап 7) ----------------
+def test_demo_mode_with_ai_key_answers_with_live_ai(tmp_path):
+    """Ключ есть — на сценарное сообщение на сцене отвечает настоящий ИИ, а не заготовка."""
+    from functools import partial
+
+    from qalqan.demo import scenario
+    from tests.test_llm import GOOD_ANSWER, FakeAPI
+
+    sc = scenario.load_scenarios()[0]
+    api = FakeAPI(GOOD_ANSWER)
+    dp, bot, session, db = make(tmp_path, analyze_fn=partial(analyze, demo=True, client=api.client()))
+    tg.feed(dp, bot, tg.message_update(sc.text, forwarded=True))
+    answer = session.sent_texts()[-1]
+    assert GOOD_ANSWER["explanation"] in answer and "232-1" in answer and "без ИИ" not in answer
+    assert len(api.requests) == 1 and db.recent_signals()[0]["engine"] == "llm"
+
+
+def test_demo_mode_ai_hanging_gives_prepared_answer_not_rules(tmp_path):
+    """ИИ завис на сцене — через дедлайн студент получает заготовку (проверенный текст), а не правила."""
+    from qalqan.demo import scenario
+
+    sc = scenario.load_scenarios()[0]
+
+    def hanging_ai(text, use_llm=True):
+        if use_llm:
+            time.sleep(2)  # «ИИ думает» дольше дедлайна
+        return analyze(text, use_llm=use_llm, demo=True)
+
+    dp, bot, session, db = make(tmp_path, analyze_fn=hanging_ai, placeholder_after=0.05, deadline=0.2)
+    started = time.perf_counter()
+    tg.feed(dp, bot, tg.message_update(sc.text, forwarded=True))
+    assert session.stamps[-1] - started < 1.0
+    answer = session.sent_texts()[-1]
+    assert answer.startswith("<b>🔴 Высокий риск</b> — 97/100") and "без ИИ" not in answer
+    assert db.recent_signals()[0]["engine"] == "demo"

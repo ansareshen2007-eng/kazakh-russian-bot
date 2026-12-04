@@ -185,8 +185,9 @@ main() {
     if settings_ok "settings.anthropic_api_key"; then
         ok "ключ ИИ уже записан"
     else
-        ask_secret ANTHROPIC_API_KEY "Ключ Anthropic (sk-ant-…): вставь и нажми Enter. Нет ключа — просто Enter:" \
-            "без ключа работает запасной анализатор на правилах"
+        echo "  Ключ ИИ: platform.claude.com → API keys → Create key (начинается с sk-ant-)."
+        ask_secret ANTHROPIC_API_KEY "Вставь ключ (Cmd+V) и нажми Enter. Нет ключа — просто Enter:" \
+            "без ключа отвечают правила; ключ можно ввести потом: bash $DIR/start_mac.sh --key"
     fi
 
     say "5/5 Проверка"
@@ -204,6 +205,7 @@ main() {
     say "Готово! 🛡️"
     echo "  Запустить бота и панель:   bash $DIR/start_mac.sh"
     echo "  Перед выступлением:        bash $DIR/start_mac.sh --stage"
+    echo "  Ввести или заменить ключ ИИ: bash $DIR/start_mac.sh --key"
     echo "  Обновить и проверить всё:  bash $DIR/setup_mac.sh"
 }
 

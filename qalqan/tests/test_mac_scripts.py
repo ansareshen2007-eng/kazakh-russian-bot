@@ -80,6 +80,57 @@ def test_final_line_says_ready_only_when_it_is(args, shown, hidden):
         assert text not in result.stdout, text
 
 
+@pytest.fixture
+def fake_vpy(tmp_path):
+    """Фальшивый python для start_mac.sh: setenv кладёт ключ из stdin в файл, doctor --ai отвечает кодом AI_EXIT."""
+    script = tmp_path / "python"
+    script.write_text(
+        '#!/bin/bash\n'
+        'case "$2" in\n'
+        '  qalqan.setenv) v="$(cat)"; v="${v//[[:space:]]/}"\n'
+        '    case "$v" in sk-ant-*) printf "%s" "$v" > "$KEY_FILE"; echo "✅ ANTHROPIC_API_KEY: задан";;\n'
+        '      *) echo "❌ ANTHROPIC_API_KEY: ключ Anthropic начинается с sk-ant-"; exit 1;; esac;;\n'
+        '  qalqan.doctor) echo "doctor $3" >> "$LOG"; exit "${AI_EXIT:-0}";;\n'
+        'esac\n', encoding="utf-8")
+    script.chmod(0o755)
+    return script
+
+
+def ask_key(fake_vpy, tmp_path, typed: str, ai_exit: int = 0) -> tuple[subprocess.CompletedProcess, Path, Path]:
+    key_file, log = tmp_path / "key.txt", tmp_path / "log.txt"
+    result = subprocess.run([BASH, "-c", 'QALQAN_SOURCE_ONLY=1 source ./start_mac.sh && VPY="$FAKE_VPY" && ask_key'],
+                            cwd=ROOT, input=typed, capture_output=True, text=True, timeout=30,
+                            env={**os.environ, "FAKE_VPY": str(fake_vpy), "KEY_FILE": str(key_file),
+                                 "LOG": str(log), "AI_EXIT": str(ai_exit)})
+    return result, key_file, log
+
+
+def test_key_is_saved_from_hidden_input_and_checked_at_once(fake_vpy, tmp_path):
+    result, key_file, log = ask_key(fake_vpy, tmp_path, "sk-ant-test-123\n")
+    assert result.returncode == 0, result.stderr
+    assert key_file.read_text() == "sk-ant-test-123"  # ключ дошёл до .env через stdin
+    assert log.read_text().split() == ["doctor", "--ai"]  # и сразу пробная проверка ИИ
+    assert "sk-ant-test-123" not in result.stdout + result.stderr  # на экране ключа нет
+
+
+def test_key_prompt_forgives_empty_input_and_typos(fake_vpy, tmp_path):
+    result, key_file, _ = ask_key(fake_vpy, tmp_path, "\nне-ключ\n  sk-ant-ok  \n")
+    assert result.returncode == 0, result.stderr
+    assert "пусто" in result.stdout and "начинается с sk-ant-" in result.stdout
+    assert key_file.read_text() == "sk-ant-ok"
+
+
+def test_key_saved_but_ai_not_working_is_said_plainly(fake_vpy, tmp_path):
+    result, key_file, _ = ask_key(fake_vpy, tmp_path, "sk-ant-test\n", ai_exit=1)
+    assert result.returncode == 1 and key_file.exists()
+    assert "ИИ пока не отвечает" in result.stdout and "отвечают правила" in result.stdout
+
+
+def test_key_prompt_gives_up_after_three_tries(fake_vpy, tmp_path):
+    result, key_file, _ = ask_key(fake_vpy, tmp_path, "\n\n\n")
+    assert result.returncode == 1 and "Ключ не записан" in result.stderr and not key_file.exists()
+
+
 @pytest.mark.parametrize("git_works", [True, False], ids=["git-есть", "только-заглушка"])
 def test_git_stub_without_command_line_tools_gets_a_clear_message(tmp_path, git_works):
     """На Mac /usr/bin/git есть всегда, но без «инструментов командной строки» это заглушка, которая падает."""

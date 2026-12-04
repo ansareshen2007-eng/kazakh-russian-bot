@@ -36,8 +36,19 @@ def test_forwarded_ad_sticks_to_its_network(db):
     new_id = forward(db, FORWARD_NET1)
     [arrival] = live.arrivals(snap_of(db), seen)
     assert arrival.signal["id"] == new_id and arrival.cluster.number == 1 and not arrival.new_cluster
-    assert arrival.message == "Новый сигнал из бота прилип к сети №1 — теперь в ней 17 объявлений."
+    assert arrival.message == ("Новый сигнал из бота прилип к сети №1 — теперь в ней 17 объявлений. "
+                               "Ответ бота — по правилам, без ИИ.")
     assert live.focus([arrival]) == 1
+
+
+@pytest.mark.parametrize("engine, said", [("llm", "Ответ бота — от ИИ."), ("demo", "Ответ бота — заготовка для показа.")])
+def test_toast_says_who_answered_the_student(db, engine, said):
+    """На сцене автор видит, можно ли сказать «это ответил ИИ»: ИИ, заготовка или правила."""
+    seen = live.last_id(snap_of(db))
+    result = analyze(FORWARD_NET1, use_llm=False).model_copy(update={"engine": engine})
+    db.save_signal(FORWARD_NET1, result, user_hash=STUDENT)
+    [arrival] = live.arrivals(snap_of(db), seen)
+    assert arrival.message.endswith("теперь в ней 17 объявлений. " + said)
 
 
 def test_single_then_new_network(db):
@@ -51,7 +62,7 @@ def test_single_then_new_network(db):
     forward(db, "Картаң керек, күніне 25 000 тг. Жаз @demo_new_net_99")
     [joined] = live.arrivals(snap_of(db), seen)
     assert joined.new_cluster and joined.cluster.number == 5  # следующий номер, старые сети не тронуты
-    assert joined.message == "Новый сигнал из бота связал объявления в новую сеть №5: 2 объявления."
+    assert joined.message.startswith("Новый сигнал из бота связал объявления в новую сеть №5: 2 объявления. ")
     assert [c.number for c in snap_of(db).clusters] == [1, 2, 3, 4, 5]
 
 
@@ -66,7 +77,7 @@ def test_several_signals_in_order(db):
     ids = [forward(db, FORWARD_NET1), forward(db, "Сдай карту в аренду, 50 000 тг в день. Пиши @demo_arenda_kart")]
     arrivals = live.arrivals(snap_of(db), seen)
     assert [a.signal["id"] for a in arrivals] == ids
-    assert [a.message.split("теперь в ней ")[1] for a in arrivals] == ["18 объявлений."] * 2  # сеть уже с обоими
+    assert [a.message.split("теперь в ней ")[1].split(".")[0] for a in arrivals] == ["18 объявлений"] * 2  # с обоими
 
 
 def test_fresh_ids_are_recent_bot_signals_only(db):

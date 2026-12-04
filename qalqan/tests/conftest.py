@@ -18,15 +18,16 @@ def _no_real_api(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
-def _no_demo_mode_from_env(monkeypatch):
-    """DEMO_MODE=true в .env этого компьютера (после репетиции) не должен менять тесты.
+def _calm_settings_from_env(monkeypatch):
+    """.env этого компьютера не должен менять тесты: ни DEMO_MODE=true после репетиции, ни настоящий ключ ИИ.
 
-    Тесты режима показа включают его сами. Подменяем settings везде, где модули его импортировали.
+    Тесты режима показа и ИИ включают их сами (ИИ — фальшивым клиентом). Подменяем settings везде,
+    где модули его импортировали.
     """
     real = config.settings
-    if not real.demo_mode:
+    if not real.demo_mode and not real.anthropic_api_key:
         return
-    calm = dataclasses.replace(real, demo_mode=False)
+    calm = dataclasses.replace(real, demo_mode=False, anthropic_api_key="")
     for name, module in list(sys.modules.items()):
         ours = name == "qalqan" or name.startswith(("qalqan.", "tests"))
         if ours and vars(module).get("settings") is real:  # vars, а не getattr: не будим чужие ленивые импорты

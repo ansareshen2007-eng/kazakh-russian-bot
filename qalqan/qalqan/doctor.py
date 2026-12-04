@@ -1,7 +1,8 @@
 """Проверка окружения QALQAN — «всё ли готово к запуску».
 
     python -m qalqan.doctor            # без интернета: Python, пакеты, .env
-    python -m qalqan.doctor --online   # + проверка токена бота и ключа ИИ через интернет
+    python -m qalqan.doctor --online   # + токен бота и пробная проверка ИИ через интернет (≈ цент за запуск)
+    python -m qalqan.doctor --ai       # только пробная проверка ИИ (после ввода ключа: start_mac.sh --key)
 
 Секреты НЕ печатаются — только «задан / не задан».
 """
@@ -11,6 +12,7 @@ import importlib
 import json
 import ssl
 import sys
+import time
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -21,6 +23,18 @@ if hasattr(sys.stdout, "reconfigure"):
 
 OK, WARN, FAIL = "✅", "⚠️ ", "❌"
 problems: list[str] = []
+
+# Пробная проверка ИИ (doctor --online): вымышленное объявление, контакт — тоже вымышленный
+AI_SAMPLE = "Сдай карту в аренду, 50 000 тг в день. Никому не говори, пиши в лс @demo_doctor_check"
+SLOW_AI_SECONDS = 10.0  # дольше — на сцене пауза заметна
+RISK_ICON = {"high": "🔴", "medium": "🟡", "low": "🟢"}
+
+
+def key_command() -> str:
+    """Как ввести или заменить ключ ИИ — одной командой (Mac)."""
+    from qalqan.config import PROJECT_ROOT
+
+    return f"bash {PROJECT_ROOT / 'start_mac.sh'} --key"
 
 
 def report(status: str, text: str) -> None:
@@ -86,7 +100,7 @@ def check_env():
     elif settings.anthropic_api_key:
         report(FAIL, "ANTHROPIC_API_KEY задан, но не начинается с sk-ant-")
     else:
-        report(WARN, "ANTHROPIC_API_KEY пустой — ИИ выключен, будет работать запасной анализатор")
+        report(WARN, "ANTHROPIC_API_KEY пустой — ИИ выключен, отвечают правила. Ввести ключ: " + key_command())
     report(OK, f"модель: {settings.anthropic_model}, таймаут ИИ: {settings.llm_timeout:g} с")
 
     salt = ensure_salt()  # пустую соль создаём сами и записываем в .env
@@ -97,14 +111,15 @@ def check_env():
                      "и при следующей проверке соль создастся сама")
 
     report(OK, f"база: {settings.db_path}")
-    check_demo_mode(settings.demo_mode)
+    ai = bool(settings.anthropic_api_key)
+    check_demo_mode(settings.demo_mode, ai)
     if settings.demo_mode:
-        check_stage()
+        check_stage(ai=ai)
     return settings
 
 
-def check_demo_mode(enabled: bool) -> None:
-    """Режим показа: заготовленные ответы должны читаться — иначе на сцене ответят правила."""
+def check_demo_mode(enabled: bool, ai: bool = False) -> None:
+    """Режим показа: заготовленные ответы должны читаться — это запасной вариант на случай, если ИИ не ответит."""
     if not enabled:
         report(OK, "DEMO_MODE=false — обычный режим")
         return
@@ -115,12 +130,20 @@ def check_demo_mode(enabled: bool) -> None:
     except Exception as e:  # noqa: BLE001 — сломанный scenario.yaml должен быть виден до выхода на сцену
         report(FAIL, f"DEMO_MODE=true, но заготовки не читаются ({type(e).__name__}) — проверь demo/scenario.yaml")
         return
-    report(WARN, f"DEMO_MODE=true — режим показа: заготовленные ответы на {n} сценарных сообщения")
+    if ai:
+        report(WARN, f"DEMO_MODE=true — режим показа: на {n} сценарных сообщения отвечает ИИ, "
+                     "а если он не ответит — заготовленный ответ")
+    else:
+        report(WARN, f"DEMO_MODE=true — режим показа: заготовленные ответы на {n} сценарных сообщения (ключа ИИ нет)")
 
 
-def check_stage(db=None, bait_dir: Path | None = None) -> None:
+def check_stage(db=None, bait_dir: Path | None = None, ai: bool | None = None) -> None:
     """Готовность к показу (при DEMO_MODE): сценарные сообщения прилипнут к своим сетям из SCRIPT.md,
-    ИИ-приманка для этих сетей прогнана заранее, в базе нет сигналов с репетиции."""
+    ИИ-приманка для этих сетей прогнана заранее (с ключом — настоящим ИИ), в базе нет сигналов с репетиции."""
+    if ai is None:
+        from qalqan.config import settings
+
+        ai = bool(settings.anthropic_api_key)
     try:
         from qalqan.analyzer.extract import extract_contacts
         from qalqan.db import Database
@@ -149,6 +172,10 @@ def check_stage(db=None, bait_dir: Path | None = None) -> None:
         if sim is None:
             report(WARN, f"сцена: ИИ-приманка для сети №{sc.network} не прогнана заранее — на сцене пришлось бы "
                          "ждать около минуты (SCRIPT.md, пункт 1.4)")
+        elif ai and sim.engine != "llm":
+            report(WARN, f"сцена: сообщение №{sc.id} прилипнет к сети №{sc.network}, но ИИ-приманка для неё — "
+                         "заготовленный диалог. Ключ ИИ есть — прогони её заново, будет настоящий диалог ИИ "
+                         "(SCRIPT.md, пункт 1.4)")
         else:
             report(OK, f"сцена: сообщение №{sc.id} прилипнет к сети №{sc.network}, ИИ-приманка для неё готова — "
                        f"{sim.engine_ru}")
@@ -193,34 +220,45 @@ def check_online(settings) -> None:
     else:
         report(WARN, "Telegram: пропускаю, BOT_TOKEN пустой")
 
-    # Anthropic: запрос описания модели — бесплатный, токены не тратит
+    check_ai(settings)
+
+
+def check_ai(settings) -> None:
+    """Настоящая пробная проверка — тот же запрос, что делает бот. Ловит неверный ключ, пустой баланс,
+    неверную модель и отклонённые параметры (бесплатный запрос «есть ли модель» их не видит). Около цента."""
+    if not settings.anthropic_api_key:
+        report(WARN, "ИИ: пропускаю, ANTHROPIC_API_KEY пустой — бот отвечает по правилам. Ввести ключ: "
+                     + key_command())
+        return
     import anthropic
 
-    kwargs = {"timeout": 10.0, "max_retries": 0}
-    if settings.anthropic_api_key:
-        kwargs["api_key"] = settings.anthropic_api_key
+    from qalqan.analyzer import llm
+
+    started = time.perf_counter()
     try:
-        client = anthropic.Anthropic(**kwargs)
-        model = client.models.retrieve(settings.anthropic_model)
-        report(OK, f"Anthropic: ключ работает, модель «{model.display_name}» доступна")
-    except anthropic.AuthenticationError:
-        report(FAIL, "Anthropic: ключ неверный")
-    except anthropic.PermissionDeniedError:
-        report(FAIL, "Anthropic: доступ запрещён (проверь ключ и оплату в Console)")
-    except anthropic.NotFoundError:
-        report(FAIL, f"Anthropic: модель {settings.anthropic_model} не найдена — проверь ANTHROPIC_MODEL")
-    except anthropic.APIConnectionError:
-        report(FAIL, "Anthropic: нет связи с сервером")
-    except anthropic.APIStatusError as e:
-        report(FAIL, f"Anthropic: ошибка сервера {e.status_code}")
-    except Exception as e:  # noqa: BLE001 — например, ключа нет совсем
-        if not settings.anthropic_api_key:
-            report(WARN, "Anthropic: пропускаю, ANTHROPIC_API_KEY пустой — будет запасной анализатор")
-        else:
-            report(WARN, f"Anthropic: ИИ недоступен ({type(e).__name__}) — будет запасной анализатор")
+        client = anthropic.Anthropic(api_key=settings.anthropic_api_key, timeout=settings.llm_timeout, max_retries=0)
+        result = llm.analyze_llm(AI_SAMPLE, client=client)
+    except llm.LLMError as e:
+        report(FAIL, f"ИИ не работает: {e}")
+        return
+    except Exception as e:  # noqa: BLE001 — проверка не должна ронять doctor
+        report(FAIL, f"ИИ не работает: {type(e).__name__}")
+        return
+    seconds = time.perf_counter() - started
+    report(OK, f"ИИ работает: {settings.anthropic_model}, пробное объявление — "
+               f"{RISK_ICON.get(result.risk, '')} {result.score}/100 за {seconds:.1f} с")
+    if seconds > SLOW_AI_SECONDS:
+        report(WARN, f"ИИ думал {seconds:.0f} с — на сцене это долгая пауза. Раздай интернет с телефона и проверь "
+                     "ещё раз; если так и останется — напиши в чат, подберём модель быстрее")
 
 
 def main() -> int:
+    if "--ai" in sys.argv:
+        from qalqan.config import settings
+
+        print("QALQAN — проверка ИИ")
+        check_ai(settings)
+        return 1 if problems else 0
     print("QALQAN — проверка окружения")
     check_python()
     check_packages()
