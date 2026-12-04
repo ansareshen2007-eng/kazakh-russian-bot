@@ -171,11 +171,11 @@ def check_stage(db=None, bait_dir: Path | None = None, ai: bool | None = None) -
         sim = bait_sim.load(cluster.key, bait_dir)
         if sim is None:
             report(WARN, f"сцена: ИИ-приманка для сети №{sc.network} не прогнана заранее — на сцене пришлось бы "
-                         "ждать около минуты (SCRIPT.md, пункт 1.4)")
+                         "ждать около минуты. Её готовит start_mac.sh сам (SCRIPT.md, пункт 1.4)")
         elif ai and sim.engine != "llm":
             report(WARN, f"сцена: сообщение №{sc.id} прилипнет к сети №{sc.network}, но ИИ-приманка для неё — "
-                         "заготовленный диалог. Ключ ИИ есть — прогони её заново, будет настоящий диалог ИИ "
-                         "(SCRIPT.md, пункт 1.4)")
+                         "заготовленный диалог. Ключ ИИ есть — прогони её заново, будет настоящий диалог ИИ: "
+                         "bash ~/qalqan-demo/qalqan/start_mac.sh (до 3 минут), потом снова --stage")
         else:
             report(OK, f"сцена: сообщение №{sc.id} прилипнет к сети №{sc.network}, ИИ-приманка для неё готова — "
                        f"{sim.engine_ru}")

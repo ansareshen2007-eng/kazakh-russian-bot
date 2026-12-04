@@ -332,6 +332,7 @@ bash ~/qalqan-demo/qalqan/start_mac.sh --normal   # после показа: в�
 ```
 python -m qalqan.demo.scenario            # показать все три
 python -m qalqan.demo.scenario --copy 1   # скопировать №1 в буфер обмена (Mac), дальше Cmd+V в Telegram
+python -m qalqan.demo.scenario --bait     # ИИ-приманка для сетей №1 и №3 заранее (start_mac.sh делает это сам)
 ```
 
 **DEMO_MODE.** При `DEMO_MODE=true` в `.env` (ставит `--stage`, вручную — `python -m qalqan.setenv DEMO_MODE true`)
@@ -391,7 +392,7 @@ qalqan/
       dataset.json         # 80 вымышленных объявлений (4 сети, одиночные, честные)
       load.py              # загрузка в базу: python -m qalqan.demo.load
       scenario.yaml        # 3 сценарных сообщения для сцены и заготовленные ответы (DEMO_MODE)
-      scenario.py          # DEMO_MODE, План Б, python -m qalqan.demo.scenario [--copy N]
+      scenario.py          # DEMO_MODE, План Б, python -m qalqan.demo.scenario [--copy N | --bait]
       SCRIPT.md            # сценарий показа на 1:30 и чек-лист
     sword/
       __main__.py    # запуск панели: python -m qalqan.sword

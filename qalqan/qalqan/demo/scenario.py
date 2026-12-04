@@ -97,6 +97,47 @@ def simulate(db, scenario_id: int) -> int:
     return db.save_signal(sc.text, prepared(sc.text), source=STAGE_SOURCE)
 
 
+def prepare_bait(db=None, bait_dir: Path | None = None, *, ai: bool | None = None, quick: bool = False,
+                 client=None) -> bool:
+    """ИИ-приманка для сетей из сценария — заранее, чтобы на сцене диалог был виден сразу.
+
+    Делает только то, чего не хватает: приманки нет — прогоняет; есть ключ ИИ, а сохранён заготовленный
+    диалог — прогоняет заново с ИИ (до полутора минут на сеть). quick=True — без ИИ и только если приманки нет
+    совсем (мгновенно): так её готовит start_mac.sh --stage перед выступлением.
+    Возвращает False, если сеть из сценария не нашлась в базе.
+    """
+    from qalqan.config import settings
+    from qalqan.db import Database
+    from qalqan.sword import bait_sim
+    from qalqan.sword.graph import build_snapshot
+
+    if ai is None:
+        ai = bool(settings.anthropic_api_key)
+    use_llm = ai and not quick
+    snap = build_snapshot((db or Database()).all_signals())
+    found = True
+    for number in dict.fromkeys(sc.network for sc in load_scenarios() if sc.network is not None):
+        cluster = snap.cluster(number)
+        if cluster is None:
+            print(f"  ❌ сеть №{number} не найдена — перезагрузи датасет: python -m qalqan.demo.load --wipe-all")
+            found = False
+            continue
+        saved = bait_sim.load(cluster.key, bait_dir)
+        if saved is not None and (saved.engine == "llm" or not use_llm):
+            if not quick:
+                print(f"  ✅ сеть №{number}: ИИ-приманка уже готова — {saved.engine_ru}")
+            continue
+        if use_llm:
+            print(f"  ⏳ сеть №{number}: ИИ пишет диалог-симуляцию, до полутора минут…", flush=True)
+        sim = bait_sim.run_simulation(bait_sim.brief_from_cluster(snap, cluster), client=client, use_llm=use_llm)
+        bait_sim.save(sim, bait_dir)
+        if use_llm and sim.engine != "llm":
+            print(f"  ⚠️  сеть №{number}: ИИ не ответил ({sim.note}) — сохранён заготовленный диалог")
+        else:
+            print(f"  ✅ сеть №{number}: ИИ-приманка готова — {sim.engine_ru}")
+    return found
+
+
 # ---------------------------------------------------------------------------
 # Командная строка
 # ---------------------------------------------------------------------------
@@ -115,7 +156,14 @@ def main(argv: list[str] | None = None) -> int:
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     parser = argparse.ArgumentParser(description="QALQAN: сценарные сообщения для показа на сцене")
     parser.add_argument("--copy", type=int, metavar="N", help="скопировать сообщение №N в буфер обмена (Mac)")
+    parser.add_argument("--bait", action="store_true",
+                        help="заранее прогнать ИИ-приманку для сетей из сценария (с ключом — ИИ, без — заготовка)")
+    parser.add_argument("--quick", action="store_true",
+                        help="вместе с --bait: без ИИ и только если приманки нет (так делает start_mac.sh --stage)")
     args = parser.parse_args(argv)
+
+    if args.bait:
+        return 0 if prepare_bait(quick=args.quick) else 1
 
     if args.copy is not None:
         sc = by_id(args.copy)

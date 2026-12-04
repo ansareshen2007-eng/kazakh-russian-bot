@@ -131,6 +131,20 @@ def test_key_prompt_gives_up_after_three_tries(fake_vpy, tmp_path):
     assert result.returncode == 1 and "Ключ не записан" in result.stderr and not key_file.exists()
 
 
+@pytest.mark.parametrize(("mode", "expected"), [("", "--bait"), ("--stage", "--bait --quick")],
+                         ids=["запуск-и-ключ", "перед-сценой"])
+def test_start_prepares_bait_itself(tmp_path, mode, expected):
+    """ИИ-приманку для сцены готовит start_mac.sh: обычный запуск — с ИИ, --stage — мгновенно, без ИИ."""
+    vpy, log = tmp_path / "python", tmp_path / "log.txt"
+    vpy.write_text('#!/bin/bash\necho "$*" >> "$LOG"\nexit "${BAIT_EXIT:-0}"\n', encoding="utf-8")
+    vpy.chmod(0o755)
+    script = f'QALQAN_SOURCE_ONLY=1 source ./start_mac.sh && VPY="$FAKE_VPY" && bait_step "{mode}"'
+    result = run(script, env={"FAKE_VPY": str(vpy), "LOG": str(log)})
+    assert result.returncode == 0, result.stderr
+    assert log.read_text().strip() == f"-m qalqan.demo.scenario {expected}"
+    assert run(script, env={"FAKE_VPY": str(vpy), "LOG": str(log), "BAIT_EXIT": "1"}).returncode == 1
+
+
 @pytest.mark.parametrize("git_works", [True, False], ids=["git-есть", "только-заглушка"])
 def test_git_stub_without_command_line_tools_gets_a_clear_message(tmp_path, git_works):
     """На Mac /usr/bin/git есть всегда, но без «инструментов командной строки» это заглушка, которая падает."""

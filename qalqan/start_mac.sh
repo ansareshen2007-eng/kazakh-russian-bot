@@ -80,6 +80,16 @@ open_window() {  # $1 — имя файла, $2 — заголовок окна,
     open -a Terminal "$file" || die "Не открылось окно «$2». Запусти вручную в новом окне Терминала: $file"
 }
 
+bait_step() {  # ИИ-приманка для сетей из сценария (№1, №3) — чтобы на сцене диалог был виден сразу. $1 — режим
+    # Обычный запуск и --key: с ключом — диалог от ИИ (до 3 минут, и только если его ещё нет).
+    # --stage: мгновенно, без ИИ и только если приманки нет совсем — перед выступлением время дорого
+    if [ "$1" = "--stage" ]; then
+        "$VPY" -m qalqan.demo.scenario --bait --quick
+    else
+        "$VPY" -m qalqan.demo.scenario --bait
+    fi
+}
+
 bot_state() {  # печатает «online имя_бота» / «lost …» / «off»
     "$VPY" -c 'from qalqan import heartbeat as h; s = h.status(); print(s.state, s.username)' 2>/dev/null || echo off
 }
@@ -131,11 +141,20 @@ main() {
         *) usage ;;
     esac
 
+    if [ "$mode" != "--stage" ]; then
+        say "ИИ-приманка для сцены (сети №1 и №3)"
+        if ! bait_step "$mode"; then
+            warn "ИИ-приманка не подготовлена — причина в строке с ❌ выше"
+            problems=$((problems + 1))
+        fi
+    fi
+
     say "Запуск QALQAN"
     stop_all
     if [ "$mode" = "--stage" ]; then
         "$VPY" -m qalqan.demo.load --wipe-all >/dev/null
         ok "база чистая: только вымышленный демо-датасет, сигналы с репетиции удалены"
+        bait_step "$mode" || problems=$((problems + 1))
         if ! "$VPY" -m qalqan.doctor --online; then
             warn "doctor нашёл проблемы — смотри пункты с ❌ выше"
             problems=$((problems + 1))

@@ -216,3 +216,65 @@ def test_cli_without_clipboard_prints_text(monkeypatch, capsys):
     monkeypatch.setattr(scenario.subprocess, "run", no_pbcopy)
     assert scenario.main(["--copy", "1"]) == 0
     assert SCENARIOS[0].text in capsys.readouterr().out
+
+
+def test_bait_for_the_stage_is_prepared_by_itself(tmp_path, monkeypatch, capsys):
+    """start_mac.sh сам готовит ИИ-приманку для сетей №1 и №3 — и делает только то, чего не хватает."""
+    from qalqan import doctor
+    from qalqan.sword import bait_sim
+
+    db = Database(tmp_path / "q.db")
+    load.load_into(db, DATA)
+    bait_dir = tmp_path / "bait"
+    calls = []
+    real_run = bait_sim.run_simulation
+
+    def fake_run(brief, *, client=None, use_llm=True, on_turn=None):
+        calls.append((brief.number, use_llm))
+        sim = real_run(brief, use_llm=False)  # в тестах без сети: диалог — заготовка, «ИИ» — только пометка
+        if use_llm:
+            sim.engine = "llm"
+        return sim
+
+    monkeypatch.setattr(bait_sim, "run_simulation", fake_run)
+
+    assert scenario.prepare_bait(db, bait_dir, ai=False, quick=True)  # --stage без ключа: заготовка, мгновенно
+    assert calls == [(1, False), (3, False)]
+    out = capsys.readouterr().out
+    assert "сеть №1: ИИ-приманка готова — заготовленный сценарий" in out and "сеть №3" in out
+
+    assert scenario.prepare_bait(db, bait_dir, ai=True, quick=True)  # --stage: есть — значит, не трогаем и молчим
+    assert len(calls) == 2 and capsys.readouterr().out == ""
+
+    assert scenario.prepare_bait(db, bait_dir, ai=True)  # появился ключ: заготовку меняем на диалог ИИ
+    assert calls[2:] == [(1, True), (3, True)]
+    assert "сеть №3: ИИ-приманка готова — ИИ (Claude)" in capsys.readouterr().out
+
+    assert scenario.prepare_bait(db, bait_dir, ai=True)  # диалог ИИ уже есть — денег второй раз не тратим
+    assert len(calls) == 4 and "сеть №1: ИИ-приманка уже готова — ИИ (Claude)" in capsys.readouterr().out
+
+    monkeypatch.setattr(doctor, "problems", [])
+    doctor.check_stage(db, bait_dir, ai=True)  # и doctor перед сценой доволен
+    assert capsys.readouterr().out.count("ИИ-приманка для неё готова — ИИ (Claude)") == 2
+
+
+def test_bait_without_working_ai_keeps_prepared_dialog(tmp_path, capsys):
+    db = Database(tmp_path / "q.db")
+    load.load_into(db, DATA)
+    assert scenario.prepare_bait(db, tmp_path / "bait", ai=True)  # ключа в тестах нет — ИИ не ответит
+    out = capsys.readouterr().out
+    assert "сеть №1: ИИ не ответил (нет ключа ИИ" in out and "сохранён заготовленный диалог" in out
+
+
+def test_bait_reports_missing_network(tmp_path, capsys):
+    assert not scenario.prepare_bait(Database(tmp_path / "q.db"), tmp_path / "bait", ai=False)  # пустая база
+    assert "сеть №1 не найдена" in capsys.readouterr().out
+
+
+def test_cli_prepares_bait(monkeypatch):
+    seen = []
+    monkeypatch.setattr(scenario, "prepare_bait", lambda **kw: seen.append(kw) or True)
+    assert scenario.main(["--bait", "--quick"]) == 0 and scenario.main(["--bait"]) == 0
+    assert seen == [{"quick": True}, {"quick": False}]
+    monkeypatch.setattr(scenario, "prepare_bait", lambda **kw: False)
+    assert scenario.main(["--bait"]) == 1
