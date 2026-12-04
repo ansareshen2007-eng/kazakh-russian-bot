@@ -182,6 +182,30 @@ def test_chart_works_on_empty_and_tiny_data():
         assert chart.to_dict() and height >= 300
 
 
+def vega_eval(expr: str, width: float, height: float):
+    """Выражение Vega из графика — посчитать в Python: там только min, max, clamp и арифметика."""
+    env = {"min": min, "max": max, "clamp": lambda v, lo, hi: max(lo, min(hi, v)), "width": width, "height": height}
+    return eval(expr, {"__builtins__": {}}, env)
+
+
+@pytest.mark.parametrize("width, labels", [(598, False), (678, False), (1270, True)],
+                         ids=["половина-проектора-1280", "половина-экрана-Mac-15", "весь-экран-Mac"])
+def test_narrow_screen_hides_contact_labels_and_keeps_titles_whole(snap, width, labels):
+    """На половине экрана подписи контактов налезали бы друг на друга — их не видно, а «Сеть №1: 17 объявлений»
+    помещается целиком: шрифт мельче (строка ≈ 10.9 px на пункт шрифта — замерено в браузере).
+    width — ширина графика в Vega: замер в браузере минус поля 2 × 5 px."""
+    chart, height = graph_chart(snap)
+    layers = {layer.get("name"): layer for layer in chart.to_dict()["layer"]}
+    for name in ("hub_text", "hub_halo"):
+        hide = layers[name]["encoding"]["opacity"]["condition"][0]
+        assert hide["value"] == 0 and vega_eval(hide["test"], width, height) == (not labels)
+    caption = layers["caption"]["mark"]
+    size = vega_eval(caption["fontSize"]["expr"], width, height)
+    limit = vega_eval(caption["limit"]["expr"], width, height)
+    assert 10.5 <= size <= 13.5 and 10.9 * size + 2 < limit, (size, limit)
+    assert size == 13.5 or not labels  # на весь экран — обычный размер
+
+
 def test_top_signs(snap):
     signs = top_signs(snap.cluster_signals(snap.cluster(1)))
     assert 1 <= len(signs) <= 3

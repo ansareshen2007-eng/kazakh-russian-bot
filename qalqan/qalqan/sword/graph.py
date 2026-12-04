@@ -563,6 +563,12 @@ def layout_graph(snapshot: Snapshot, highlight: frozenset[int] | set[int] = froz
 # ---------------------------------------------------------------------------
 PICK = "pick"  # имя выбора в графе: панель читает event.selection["pick"]
 
+# Ширина клетки одной сети на экране, px: половина экрана Mac 15" (≈720 px) — клетка ≈170 px,
+# половина проектора 1280 — ≈150, половина 1920 — ≈200. Уже этой ширины подписи контактов налезают
+# друг на друга — их не видно (контакт — при наведении и в отчёте)
+HUB_LABELS_MIN_PX = 225
+CAPTION_DX = 11  # заголовок сети — на столько px правее центра кружка: кружок одного размера при любом масштабе
+
 
 def graph_chart(snapshot: Snapshot, *, highlight: frozenset[int] | set[int] = frozenset(),
                 selected: int | None = None, height: int | None = None) -> tuple[alt.LayerChart, int]:
@@ -582,13 +588,20 @@ def graph_chart(snapshot: Snapshot, *, highlight: frozenset[int] | set[int] = fr
     X = alt.X("x:Q", scale=x_scale, axis=None)
     Y = alt.Y("y:Q", scale=y_scale, axis=None)
 
-    caption_limit = alt.ExprRef(f"{lay.cell_w - 44:.1f} * {k}")  # длинная подпись не залезет на соседнюю сеть
+    cell_px = f"({lay.cell_w:.1f} * {k})"  # ширина клетки сети на экране
+    # заголовок не залезет на кружок соседней сети, а «Сеть №1: 17 объявлений» помещается целиком:
+    # на узком экране шрифт мельче (ширина такой строки ≈ 10.9 × размер шрифта)
+    caption_limit = alt.ExprRef(f"{cell_px} - {CAPTION_DX + 9}")
+    caption_size = alt.ExprRef(f"clamp(({cell_px} - {CAPTION_DX + 13}) / 11, 10.5, 13.5)")
+    hub_labels_hidden = f"{cell_px} < {HUB_LABELS_MIN_PX}"
 
     pick = alt.selection_point(name=PICK, fields=["cluster_no"], on="click", clear="dblclick")
 
-    def emphasis(on: float, off: float):
-        """Кликнутая сеть яркая; если клика нет — яркая сеть, выбранная в списке (поле dim)."""
-        return (alt.when(pick, empty=False).then(alt.value(on))
+    def emphasis(on: float, off: float, hidden: str | None = None):
+        """Кликнутая сеть яркая; если клика нет — яркая сеть, выбранная в списке (поле dim).
+        hidden — выражение: пока оно истинно, слоя не видно."""
+        first = alt.when(hidden).then(alt.value(0)).when(pick, empty=False) if hidden else alt.when(pick, empty=False)
+        return (first.then(alt.value(on))
                 .when(f"length(data('{PICK}_store')) > 0").then(alt.value(off))
                 .when("datum.dim").then(alt.value(off))
                 .otherwise(alt.value(on)))
@@ -615,20 +628,22 @@ def graph_chart(snapshot: Snapshot, *, highlight: frozenset[int] | set[int] = fr
     ).add_params(pick)
     halo = alt.Chart(hub_labels, name="hub_halo").mark_text(
         fontSize=10.5, fill="#ffffff", stroke="#ffffff", strokeWidth=4, strokeJoin="round", baseline="middle",
-    ).encode(x=X, y=Y, text="text:N", opacity=emphasis(0.9, 0.3))
+    ).encode(x=X, y=Y, text="text:N", opacity=emphasis(0.9, 0.3, hub_labels_hidden))
     hub_text = alt.Chart(hub_labels, name="hub_text").mark_text(
         fontSize=10.5, color=INK_2, baseline="middle",
-    ).encode(x=X, y=Y, text="text:N", opacity=emphasis(1.0, 0.3))
+    ).encode(x=X, y=Y, text="text:N", opacity=emphasis(1.0, 0.3, hub_labels_hidden))
+    DOT_X = alt.X("dot_x:Q", scale=x_scale, axis=None)
     cap_dot = alt.Chart(captions, name="caption_dot").mark_point(filled=True, size=110, shape="circle").encode(
-        x=alt.X("dot_x:Q", scale=x_scale, axis=None), y=Y, color=alt.Color("color:N", scale=None),
+        x=DOT_X, y=Y, color=alt.Color("color:N", scale=None),
         opacity=emphasis(1.0, 0.3),
     )
     cap_text = alt.Chart(captions, name="caption").mark_text(
-        align="left", baseline="middle", fontSize=13.5, fontWeight=600, color=INK, limit=caption_limit,
-    ).encode(x=X, y=Y, text="text:N", opacity=emphasis(1.0, 0.35))
+        align="left", baseline="middle", dx=CAPTION_DX, fontSize=caption_size, fontWeight=600, color=INK,
+        limit=caption_limit,
+    ).encode(x=DOT_X, y=Y, text="text:N", opacity=emphasis(1.0, 0.35))
     cap_sub = alt.Chart(captions, name="caption_sub").mark_text(
-        align="left", baseline="middle", fontSize=12, color=INK_2, dy=17, limit=caption_limit,
-    ).encode(x=X, y=Y, text="sub:N", opacity=emphasis(1.0, 0.35))
+        align="left", baseline="middle", dx=CAPTION_DX, fontSize=12, color=INK_2, dy=17, limit=caption_limit,
+    ).encode(x=DOT_X, y=Y, text="sub:N", opacity=emphasis(1.0, 0.35))
 
     layers = [edge_layer, node_layer, halo, hub_text, cap_dot, cap_text, cap_sub]
     if lay.strip:
@@ -643,11 +658,11 @@ def graph_chart(snapshot: Snapshot, *, highlight: frozenset[int] | set[int] = fr
                 filled=False, strokeWidth=3, size=650, shape="circle",
             ).encode(x=X, y=Y, color=alt.Color("color:N", scale=None), opacity=emphasis(1.0, 0.3)),
             alt.Chart(new_nodes, name="new_halo").mark_text(
-                text="новое", align="left", baseline="middle", dx=15, fontSize=12, fontWeight=700,
+                text="новое", align="left", baseline="middle", dx=19, fontSize=12, fontWeight=700,
                 fill="#ffffff", stroke="#ffffff", strokeWidth=4, strokeJoin="round",
             ).encode(x=X, y=Y, opacity=emphasis(0.9, 0.3)),
             alt.Chart(new_nodes, name="new_text").mark_text(
-                text="новое", align="left", baseline="middle", dx=15, fontSize=12, fontWeight=700, color=INK,
+                text="новое", align="left", baseline="middle", dx=19, fontSize=12, fontWeight=700, color=INK,
             ).encode(x=X, y=Y, opacity=emphasis(1.0, 0.3)),
         ]
 
